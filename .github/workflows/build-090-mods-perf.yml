@@ -78,6 +78,9 @@ jobs:
           set -e
           mkdir -p /tmp/bundles
           for f in $(find mods -name '*.hnmod' -o -name '*.hmod'); do
+            case "$f" in
+              *veinminer.hnmod) echo "skip $f: the builtin vein miner already provides veinminer"; continue;;
+            esac
             echo "found $f"
             rm -rf /tmp/unz && mkdir -p /tmp/unz
             unzip -q -o "$f" -d /tmp/unz
