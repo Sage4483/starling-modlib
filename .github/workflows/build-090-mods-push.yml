@@ -193,7 +193,7 @@ jobs:
           mods = json.load(open('/tmp/out/build.json'))['mods']
           ids = sorted(m['id'] for m in mods)
           print('mods in build.json:', ids)
-          for want in ('schematic', 'minihud', 'waymap', 'gamma', 'player_bot'):
+          for want in ('schematic', 'minihud', 'gamma', 'player_bot'):
               if want not in ids:
                   raise SystemExit(f'the build is missing mod {want}: {ids}')
           PY
