@@ -43,6 +43,9 @@ jobs:
           git config user.name build
           git apply --verbose -p1 /tmp/kit/full090.patch
           git apply --verbose -p1 /tmp/kit/schematic090.patch
+          # The UI and EnderLink work on top of the two above (perf090.patch is a delta of them).
+          git apply --verbose -p1 /tmp/kit/perf090.patch
+          test -d packaging/android/enderlink/include
           cp /tmp/kit/CJK-Regular.ttf /tmp/kit/CJK-Medium.ttf /tmp/kit/CJK-Bold.ttf crates/horizon-theme/fonts/
           sed -i 's/^codegen-units = 1$/codegen-units = 256/' Cargo.toml
           # Loud checks: the mods' hooks, the translation and the device-code sign-in must all be in.
