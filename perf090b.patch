@@ -749,7 +749,7 @@ index b76b11e..0000000
 -    }
 -}
 diff --git a/crates/horizon-client/src/android.rs b/crates/horizon-client/src/android.rs
-index 27c4fa2..269d51b 100644
+index 27c4fa2..86782bd 100644
 --- a/crates/horizon-client/src/android.rs
 +++ b/crates/horizon-client/src/android.rs
 @@ -188,8 +188,7 @@ fn library_dir() -> Option<PathBuf> {
@@ -762,7 +762,7 @@ index 27c4fa2..269d51b 100644
      let mut asset = APP.get()?.asset_manager().open(&name)?;
      let mut bytes = Vec::new();
      std::io::Read::read_to_end(&mut asset, &mut bytes).ok()?;
-@@ -1610,6 +1609,18 @@ pub fn main(
+@@ -1610,6 +1609,16 @@ pub fn main(
          asset,
          keep_working,
      });
@@ -775,8 +775,6 @@ index 27c4fa2..269d51b 100644
 +            .and_then(|vm| vm.get_env().ok().map(|env| env.get_native_interface()))
 +            .unwrap_or(std::ptr::null_mut());
 +        crate::enderlink_native::install(vm, env.cast(), app.activity_as_ptr());
-+        // Activity 刚起来、JNI 还热：这时就把桥（和它的 EOS）拉起来，别等玩家点开联机页。
-+        crate::enderlink_native::prewarm();
 +    }
      horizon_protocol::set_name_servers(dns_servers);
      let _ = ARGS.set(args.clone());
@@ -1152,10 +1150,10 @@ index 0000000..8a1dc02
 +}
 diff --git a/crates/horizon-client/src/enderlink_native.rs b/crates/horizon-client/src/enderlink_native.rs
 new file mode 100644
-index 0000000..77d5caa
+index 0000000..e3c2516
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink_native.rs
-@@ -0,0 +1,514 @@
+@@ -0,0 +1,506 @@
 +//! Android 侧的 EnderLink：把 APK 里的 `libenderlink_bridge.so` 载起来，按桌面那套管道协议驱动它。
 +//!
 +//! 桌面上 EnderLink 模组会拉起 `enderlink-bridge.exe`，用 stdin/stdout 说话。手机上不行：EOS 的 Android
@@ -1628,14 +1626,6 @@ index 0000000..77d5caa
 +
 +fn read_state() -> Snapshot {
 +    STATE.lock().map(|s| s.clone()).unwrap_or_default()
-+}
-+
-+/// 早点把桥拉起来：EOS 的初始化放在游戏启动阶段（Activity 起来、JNI 还热的时候）做，
-+/// 而不是等玩家点开「联机」页才做，页面上就能直接看到成功还是失败。
-+pub fn prewarm() {
-+    std::thread::spawn(|| {
-+        let _ = ensure_started();
-+    });
 +}
 +
 +/// 启动时（`android.rs` 的安装处）注册给 Control Hub 页用，并把游戏自己的 JNI 世界交出去。
