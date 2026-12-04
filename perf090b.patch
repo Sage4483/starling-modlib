@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..5fe30f0
+index 0000000..db6016d
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,411 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47780,6 +47780,17 @@ index 0000000..5fe30f0
 +    void *JavaVM;
 +    void *JNIEnv;
 +    void *Activity;
++};
++
++// Older EOS layout of EOS_InitializeOptions: ProductId/SandboxId/DeploymentId before ProductName/ProductVersion.
++struct ElLegacyInitOptions {
++    int32_t ApiVersion;
++    const char *ProductId;
++    const char *SandboxId;
++    const char *DeploymentId;
++    const char *ProductName;
++    const char *ProductVersion;
++    void *Reserved;
 +};
 +// EOS stores the JavaVM in its own JNI_OnLoad, which the VM only calls for libraries loaded through
 +// System.loadLibrary. This bridge is a plain .so opened from the game, so libEOSSDK.so's JNI_OnLoad never runs and
@@ -47834,28 +47845,39 @@ index 0000000..5fe30f0
 +    io.ProductName = "enderlink";
 +    io.ProductVersion = "1.0";
 +#ifdef __ANDROID__
-+    ElAndroidInitOptions aio{};
-+    ElAndroidInternalOptions inner{};
-+    aio.ApiVersion = 1;                // EOS_ANDROID_INITIALIZE_API_LATEST: 1 is the only one the SDK accepts
-+    aio.Reserved = ElAndroidJavaVm();  // ApiVersion 1 wants the stored VM back in Reserved
-+    inner.ApiVersion = 1;
-+    inner.JavaVM = ElAndroidJavaVm();
-+    inner.JNIEnv = g_pumpEnv ? (void *)g_pumpEnv : ElAndroidJniEnv();
-+    inner.Activity = ElAndroidActivity();
-+    if (inner.JavaVM) aio.OptionalInternalInitializeOptions = &inner;
-+    Log("EOS android: vm=%p env=%p activity=%p", inner.JavaVM, inner.JNIEnv, inner.Activity);
 +    // Before EOS_Initialize: the SDK only knows a JavaVM once its own JNI_OnLoad has run.
++    Log("EOS android: vm=%p env=%p activity=%p", ElAndroidJavaVm(), g_pumpEnv, ElAndroidActivity());
 +    StoreJavaVmInEosSdk();
-+    if (aio.Reserved || inner.JavaVM) io.SystemInitializeOptions = &aio;
-+#endif
-+    EOS_EResult r = EOS_Initialize(&io);
-+#ifdef __ANDROID__
-+    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
-+        // Last resort: a few SDK builds do the Android binding themselves once the VM is stored.
-+        Log("EOS_Initialize (android options) -> %s, retrying without them", EOS_EResult_ToString(r));
-+        io.SystemInitializeOptions = nullptr;
-+        r = EOS_Initialize(&io);
++    // The 1.20 headers put ProductName/ProductVersion right after ApiVersion, but this libEOSSDK reads two strings at
++    // +0x20/+0x28 - the older ProductId/SandboxId/DeploymentId/ProductName/ProductVersion layout. Try that first (every
++    // field is a valid string, so it cannot fault), then the header layout, then bare options with no system data.
++    EOS_EResult r = EOS_EResult::EOS_InvalidParameters;
++    {
++        std::string pid = Cfg("product_id"), sid = Cfg("sandbox_id"), did = Cfg("deployment_id");
++        ElLegacyInitOptions legacy{};
++        legacy.ApiVersion = 5;
++        legacy.ProductId = pid.c_str();
++        legacy.SandboxId = sid.c_str();
++        legacy.DeploymentId = did.c_str();
++        legacy.ProductName = "enderlink";
++        legacy.ProductVersion = "1.0";
++        r = EOS_Initialize((const EOS_InitializeOptions *)&legacy);
++        Log("EOS_Initialize (legacy layout) -> %s", EOS_EResult_ToString(r));
 +    }
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
++        r = EOS_Initialize(&io);
++        Log("EOS_Initialize (header layout) -> %s", EOS_EResult_ToString(r));
++    }
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
++        ElAndroidInitOptions aio{};
++        aio.ApiVersion = 1;
++        aio.Reserved = ElAndroidJavaVm();
++        io.SystemInitializeOptions = &aio;
++        r = EOS_Initialize(&io);
++        Log("EOS_Initialize (android options) -> %s", EOS_EResult_ToString(r));
++    }
++#else
++    EOS_EResult r = EOS_Initialize(&io);
 +#endif
 +    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
 +        Log("EOS_Initialize failed: %s", EOS_EResult_ToString(r));
