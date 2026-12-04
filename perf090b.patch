@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..db6016d
+index 0000000..474afd5
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,425 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47840,53 +47840,6 @@ index 0000000..db6016d
 +#endif
 +
 +bool InitEos() {
-+    EOS_InitializeOptions io{};
-+    io.ApiVersion = EOS_INITIALIZE_API_LATEST;
-+    io.ProductName = "enderlink";
-+    io.ProductVersion = "1.0";
-+#ifdef __ANDROID__
-+    // Before EOS_Initialize: the SDK only knows a JavaVM once its own JNI_OnLoad has run.
-+    Log("EOS android: vm=%p env=%p activity=%p", ElAndroidJavaVm(), g_pumpEnv, ElAndroidActivity());
-+    StoreJavaVmInEosSdk();
-+    // The 1.20 headers put ProductName/ProductVersion right after ApiVersion, but this libEOSSDK reads two strings at
-+    // +0x20/+0x28 - the older ProductId/SandboxId/DeploymentId/ProductName/ProductVersion layout. Try that first (every
-+    // field is a valid string, so it cannot fault), then the header layout, then bare options with no system data.
-+    EOS_EResult r = EOS_EResult::EOS_InvalidParameters;
-+    {
-+        std::string pid = Cfg("product_id"), sid = Cfg("sandbox_id"), did = Cfg("deployment_id");
-+        ElLegacyInitOptions legacy{};
-+        legacy.ApiVersion = 5;
-+        legacy.ProductId = pid.c_str();
-+        legacy.SandboxId = sid.c_str();
-+        legacy.DeploymentId = did.c_str();
-+        legacy.ProductName = "enderlink";
-+        legacy.ProductVersion = "1.0";
-+        r = EOS_Initialize((const EOS_InitializeOptions *)&legacy);
-+        Log("EOS_Initialize (legacy layout) -> %s", EOS_EResult_ToString(r));
-+    }
-+    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
-+        r = EOS_Initialize(&io);
-+        Log("EOS_Initialize (header layout) -> %s", EOS_EResult_ToString(r));
-+    }
-+    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
-+        ElAndroidInitOptions aio{};
-+        aio.ApiVersion = 1;
-+        aio.Reserved = ElAndroidJavaVm();
-+        io.SystemInitializeOptions = &aio;
-+        r = EOS_Initialize(&io);
-+        Log("EOS_Initialize (android options) -> %s", EOS_EResult_ToString(r));
-+    }
-+#else
-+    EOS_EResult r = EOS_Initialize(&io);
-+#endif
-+    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
-+        Log("EOS_Initialize failed: %s", EOS_EResult_ToString(r));
-+        g_loginError = std::string("init ") + EOS_EResult_ToString(r);
-+        return false;
-+    }
-+    EOS_Logging_SetCallback(OnEosLog);
-+    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
-+
 +    std::string cache = Cfg("workdir", ".") + "/eos-cache";
 +    MakeDir(cache);
 +    std::string pid = Cfg("product_id"), sid = Cfg("sandbox_id"), did = Cfg("deployment_id"), cid = Cfg("client_id"),
@@ -47896,6 +47849,9 @@ index 0000000..db6016d
 +        g_loginError = "no EOS credentials (reinstall EnderLink)";
 +        return false;
 +    }
++    Log("EOS config: product=%s sandbox=%s deployment=%s client=%s cache=%s", pid.c_str(), sid.c_str(), did.c_str(),
++        cid.c_str(), cache.c_str());
++
 +    EOS_Platform_Options po{};
 +    po.ApiVersion = EOS_PLATFORM_OPTIONS_API_LATEST;
 +    po.ProductId = pid.c_str();
@@ -47907,9 +47863,67 @@ index 0000000..db6016d
 +    po.CacheDirectory = cache.c_str();
 +    // never let the Epic overlay inject anywhere (the panel is drawn by the mod with the game's own UI)
 +    po.Flags = EOS_PF_DISABLE_OVERLAY;
++
++    EOS_InitializeOptions io{};
++    io.ApiVersion = EOS_INITIALIZE_API_LATEST;
++    io.ProductName = "enderlink";
++    io.ProductVersion = "1.0";
++
++#ifdef __ANDROID__
++    // Before EOS_Initialize: the SDK only knows a JavaVM once its own JNI_OnLoad has run.
++    Log("EOS android: vm=%p env=%p activity=%p", ElAndroidJavaVm(), g_pumpEnv, ElAndroidActivity());
++    StoreJavaVmInEosSdk();
++    // EOS's own error lines go to bridge.log before anything is created, so a failed create explains itself.
++    EOS_Logging_SetCallback(OnEosLog);
++    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
++    // Three layouts seen across EOS builds; run each one through Initialize + Platform_Create so the log shows which
++    // pair actually works. Between them EOS is shut down again, so a rejected layout leaves nothing behind.
++    ElAndroidInitOptions aio{};
++    aio.ApiVersion = 1;
++    aio.Reserved = ElAndroidJavaVm();
++    ElLegacyInitOptions legacy{};
++    legacy.ApiVersion = EOS_INITIALIZE_API_LATEST;
++    legacy.ProductId = pid.c_str();
++    legacy.SandboxId = sid.c_str();
++    legacy.DeploymentId = did.c_str();
++    legacy.ProductName = "enderlink";
++    legacy.ProductVersion = "1.0";
++    struct Attempt {
++        const char *name;
++        const EOS_InitializeOptions *options;
++    };
++    const Attempt attempts[] = {
++        {"header layout", &io},
++        {"android options", nullptr},  // filled below: io + SystemInitializeOptions = &aio
++        {"legacy layout", (const EOS_InitializeOptions *)&legacy},
++    };
++    for (int i = 0; i < 3; i++) {
++        EOS_InitializeOptions options = io;
++        options.SystemInitializeOptions = i == 1 ? &aio : nullptr;
++        const EOS_InitializeOptions *use = i == 2 ? (const EOS_InitializeOptions *)&legacy : &options;
++        (void)attempts;
++        const char *name = i == 0 ? "header layout" : i == 1 ? "android options" : "legacy layout";
++        EOS_EResult r = EOS_Initialize(use);
++        Log("EOS_Initialize (%s) -> %s", name, EOS_EResult_ToString(r));
++        if (r != EOS_Success && r != EOS_AlreadyConfigured) continue;
++        g_plat = EOS_Platform_Create(&po);
++        Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
++        if (g_plat) break;
++        EOS_Shutdown();
++    }
++#else
++    EOS_EResult r = EOS_Initialize(&io);
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
++        Log("EOS_Initialize failed: %s", EOS_EResult_ToString(r));
++        g_loginError = std::string("init ") + EOS_EResult_ToString(r);
++        return false;
++    }
++    EOS_Logging_SetCallback(OnEosLog);
++    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
 +    g_plat = EOS_Platform_Create(&po);
++#endif
 +    if (!g_plat) {
-+        Log("EOS_Platform_Create failed (check credentials)");
++        Log("EOS_Platform_Create failed (check credentials / client policy)");
 +        g_loginError = "platform create failed";
 +        return false;
 +    }
