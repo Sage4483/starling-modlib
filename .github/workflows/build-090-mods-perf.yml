@@ -1,7 +1,7 @@
-name: build-090-mods-perf
+name: build-090-mods
 
 
-on: [push, workflow_dispatch]
+on: [workflow_dispatch]
 
 
 jobs:
@@ -43,8 +43,6 @@ jobs:
           git config user.name build
           git apply --verbose -p1 /tmp/kit/full090.patch
           git apply --verbose -p1 /tmp/kit/schematic090.patch
-          # MSPT 修正：假人不再每 tick 落盘（见 perf090.patch）
-          git apply --verbose -p1 /tmp/kit/perf090.patch
           cp /tmp/kit/CJK-Regular.ttf /tmp/kit/CJK-Medium.ttf /tmp/kit/CJK-Bold.ttf crates/horizon-theme/fonts/
           sed -i 's/^codegen-units = 1$/codegen-units = 256/' Cargo.toml
           # Loud checks: the mods' hooks, the translation and the device-code sign-in must all be in.
@@ -53,8 +51,6 @@ jobs:
           grep -q "oauth20_connect.srf" crates/starling-account/src/lib.rs
           grep -q "oauth20_token.srf" crates/starling-account/src/lib.rs
           test -f crates/horizon-client/src/game/bots/real_bots.rs
-          grep -q "lan_bots_serve" crates/horizon-client/src/game/network/lan/mod.rs
-          grep -q "ticks % 4 == 0 || bot.gear.is_none()" crates/horizon-client/src/game/bots/real_bots.rs
           test -f crates/horizon-client/src/game/starling/schematics_core.rs
           test -f crates/horizon-client/src/game/starling/schematic_litematic.rs
           grep -q "hnproj 2" crates/horizon-client/src/game/starling/schematics_core.rs
@@ -78,9 +74,6 @@ jobs:
           set -e
           mkdir -p /tmp/bundles
           for f in $(find mods -name '*.hnmod' -o -name '*.hmod'); do
-            case "$f" in
-              *veinminer.hnmod) echo "skip $f: the builtin vein miner already provides veinminer"; continue;;
-            esac
             echo "found $f"
             rm -rf /tmp/unz && mkdir -p /tmp/unz
             unzip -q -o "$f" -d /tmp/unz
@@ -112,10 +105,15 @@ jobs:
         run: |
           set -e
           root="$HOME/.cache/starling-native/mixins-5a64af938ec8"
-          # 上游仓库 horizon-rust/horizon-mixins 匿名拉已 404，改用仓库里自带的同版本 CLI。
           mkdir -p "$root/bin"
-          cp ./horizon-mixins-bin "$root/bin/horizon-mixins"
-          chmod +x "$root/bin/horizon-mixins"
+          # The pinned rev now wants credentials; horizon-mixins-bin in the repo root is the same build.
+          if [ -f horizon-mixins-bin ]; then
+            install -m 755 horizon-mixins-bin "$root/bin/horizon-mixins"
+          else
+            cargo install --locked --git https://github.com/horizon-rust/horizon-mixins \
+              --rev 5a64af938ec86b00d53d16a408aabc0038fb3e57 \
+              --root "$root" horizon-mixins-cli
+          fi
           "$root/bin/horizon-mixins" --help | head -3
 
       - name: sdk
@@ -124,6 +122,25 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
+
+      - name: enderlink bridge
+        # EnderLink's room-code bridge (Epic Online Services): the mod dlopens it inside the game's
+        # process, so it goes into the APK's libraries beside libEOSSDK.so it links (build_apk.py
+        # `enderlink_libraries`). The EOS Android SDK (libEOSSDK.so) rides in the kit: its .aar is
+        # behind GitHub's LFS, which a runner cannot reach without the object's id.
+        working-directory: starling
+        run: |
+          set -ex
+          mkdir -p /tmp/eos/lib/arm64-v8a /tmp/eos/include
+          cp /tmp/kit/libEOSSDK.so /tmp/eos/lib/arm64-v8a/
+          cp -r packaging/android/enderlink/include/. /tmp/eos/include/
+          bash packaging/android/enderlink/build_android.sh \
+            "$ANDROID_NDK_HOME" /tmp/eos packaging/android/enderlink/prebuilt
+          ls -l packaging/android/enderlink/prebuilt
+          # native_build.sh builds from `git archive HEAD`: the libraries must be committed.
+          git add -A packaging/android/enderlink/prebuilt
+          git -c user.name=build -c user.email=build@local commit -qm "enderlink bridge"
+          git log --oneline -2
 
       - name: the game and the mod API as dylibs
         # The official arm64 release keeps the game's crates as libraries of their own (the mod host
@@ -162,6 +179,7 @@ jobs:
               print('  ', n)
           # The official arm64 release's libraries: all of them must be here beside the mods.
           want = ['libhorizon_mod_host.so', 'libmod_vocab.so', 'libmod_points.so',
+                  'libenderlink_bridge.so', 'libEOSSDK.so',
                   'libhorizon_engine_slots.so', 'libmod_api.so', 'libhorizon_core.so',
                   'libhorizon_mod_runtime.so', 'libemutls.so', 'libc++_shared.so',
                   'libhorizon_android.so']
@@ -172,14 +190,14 @@ jobs:
           mods = json.load(open('/tmp/out/build.json'))['mods']
           ids = sorted(m['id'] for m in mods)
           print('mods in build.json:', ids)
-          for want in ('schematic', 'minihud', 'gamma', 'player_bot'):
+          for want in ('schematic', 'minihud', 'waymap', 'gamma', 'player_bot'):
               if want not in ids:
                   raise SystemExit(f'the build is missing mod {want}: {ids}')
           PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: apk-mods-090-perf
+          name: apk-mods-090
           path: |
             /tmp/out/*.apk
             /tmp/out/build.json
