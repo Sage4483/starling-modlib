@@ -749,7 +749,7 @@ index b76b11e..0000000
 -    }
 -}
 diff --git a/crates/horizon-client/src/android.rs b/crates/horizon-client/src/android.rs
-index 27c4fa2..86782bd 100644
+index 27c4fa2..269d51b 100644
 --- a/crates/horizon-client/src/android.rs
 +++ b/crates/horizon-client/src/android.rs
 @@ -188,8 +188,7 @@ fn library_dir() -> Option<PathBuf> {
@@ -762,7 +762,7 @@ index 27c4fa2..86782bd 100644
      let mut asset = APP.get()?.asset_manager().open(&name)?;
      let mut bytes = Vec::new();
      std::io::Read::read_to_end(&mut asset, &mut bytes).ok()?;
-@@ -1610,6 +1609,16 @@ pub fn main(
+@@ -1610,6 +1609,18 @@ pub fn main(
          asset,
          keep_working,
      });
@@ -775,6 +775,8 @@ index 27c4fa2..86782bd 100644
 +            .and_then(|vm| vm.get_env().ok().map(|env| env.get_native_interface()))
 +            .unwrap_or(std::ptr::null_mut());
 +        crate::enderlink_native::install(vm, env.cast(), app.activity_as_ptr());
++        // Activity 刚起来、JNI 还热：这时就把桥（和它的 EOS）拉起来，别等玩家点开联机页。
++        crate::enderlink_native::prewarm();
 +    }
      horizon_protocol::set_name_servers(dns_servers);
      let _ = ARGS.set(args.clone());
@@ -1150,10 +1152,10 @@ index 0000000..8a1dc02
 +}
 diff --git a/crates/horizon-client/src/enderlink_native.rs b/crates/horizon-client/src/enderlink_native.rs
 new file mode 100644
-index 0000000..4da64ea
+index 0000000..77d5caa
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink_native.rs
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,514 @@
 +//! Android 侧的 EnderLink：把 APK 里的 `libenderlink_bridge.so` 载起来，按桌面那套管道协议驱动它。
 +//!
 +//! 桌面上 EnderLink 模组会拉起 `enderlink-bridge.exe`，用 stdin/stdout 说话。手机上不行：EOS 的 Android
@@ -1536,6 +1538,11 @@ index 0000000..4da64ea
 +    if !ensure_started() {
 +        return "桥未能启动：这个包没带 libenderlink_bridge.so".into();
 +    }
++    // EOS 没登上去的时候桥还在，但开房不会有房间号：把桥报的错直接给玩家看，别再显示「已挂上房间」。
++    let failure = STATE.lock().ok().map(|s| s.error.clone()).unwrap_or_default();
++    if !failure.is_empty() {
++        return format!("EOS 未就绪：{failure}");
++    }
 +    if port == 0 {
 +        return "没找到开放到局域网的端口：先在暂停菜单里「对局域网开放」，再点开房".into();
 +    }
@@ -1621,6 +1628,14 @@ index 0000000..4da64ea
 +
 +fn read_state() -> Snapshot {
 +    STATE.lock().map(|s| s.clone()).unwrap_or_default()
++}
++
++/// 早点把桥拉起来：EOS 的初始化放在游戏启动阶段（Activity 起来、JNI 还热的时候）做，
++/// 而不是等玩家点开「联机」页才做，页面上就能直接看到成功还是失败。
++pub fn prewarm() {
++    std::thread::spawn(|| {
++        let _ = ensure_started();
++    });
 +}
 +
 +/// 启动时（`android.rs` 的安装处）注册给 Control Hub 页用，并把游戏自己的 JNI 世界交出去。
@@ -47739,13 +47754,18 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..8c25980
+index 0000000..dc2a500
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,355 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
++
++#ifdef __ANDROID__
++#include <dlfcn.h>
++#include <jni.h>
++#endif
 +
 +// ---------------------------------------------------------------------------------------------
 +// pump
@@ -47771,6 +47791,26 @@ index 0000000..8c25980
 +    void *JNIEnv;
 +    void *Activity;
 +};
++// EOS stores the JavaVM in its own JNI_OnLoad, which the VM only calls for libraries loaded through
++// System.loadLibrary. This bridge is a plain .so opened from the game, so libEOSSDK.so's JNI_OnLoad never runs and
++// every EOS_Initialize afterwards fails with EOS_Android_JavaVMNotStored (17000). Call it ourselves, from a thread
++// attached to the game's VM.
++static void StoreJavaVmInEosSdk(void *javaVm) {
++    if (!javaVm) return;
++    auto onLoad = (jint(*)(JavaVM *, void *))dlsym(RTLD_DEFAULT, "JNI_OnLoad");
++    if (!onLoad) {
++        Log("EOS android: JNI_OnLoad missing from libEOSSDK.so");
++        return;
++    }
++    auto vm = (JavaVM *)javaVm;
++    JNIEnv *env = nullptr;
++    bool attached = false;
++    jint got = vm->GetEnv((void **)&env, JNI_VERSION_1_6);
++    if (got == JNI_EDETACHED && vm->AttachCurrentThread(&env, nullptr) == JNI_OK) attached = true;
++    jint version = onLoad(vm, nullptr);
++    Log("EOS android: JNI_OnLoad -> %d (GetEnv %d, attached %d)", (int)version, (int)got, attached ? 1 : 0);
++    if (attached) vm->DetachCurrentThread();
++}
 +#endif
 +
 +bool InitEos() {
@@ -47781,22 +47821,24 @@ index 0000000..8c25980
 +#ifdef __ANDROID__
 +    ElAndroidInitOptions aio{};
 +    ElAndroidInternalOptions inner{};
-+    aio.ApiVersion = 1;
-+    aio.Reserved = ElAndroidJavaVm();  // the game's JavaVM
++    aio.ApiVersion = 1;                // EOS_ANDROID_INITIALIZE_API_LATEST: 1 is the only one the SDK accepts
++    aio.Reserved = ElAndroidJavaVm();  // ApiVersion 1 wants the stored VM back in Reserved
 +    inner.ApiVersion = 1;
 +    inner.JavaVM = ElAndroidJavaVm();
 +    inner.JNIEnv = ElAndroidJniEnv();
 +    inner.Activity = ElAndroidActivity();
 +    if (inner.JavaVM) aio.OptionalInternalInitializeOptions = &inner;
 +    Log("EOS android: vm=%p env=%p activity=%p", inner.JavaVM, inner.JNIEnv, inner.Activity);
++    // Before EOS_Initialize: the SDK only knows a JavaVM once its own JNI_OnLoad has run.
++    StoreJavaVmInEosSdk(inner.JavaVM);
 +    if (aio.Reserved || inner.JavaVM) io.SystemInitializeOptions = &aio;
 +#endif
 +    EOS_EResult r = EOS_Initialize(&io);
 +#ifdef __ANDROID__
-+    // EOS_ANDROID_INITIALIZE_API_LATEST has moved: take the first version the SDK accepts.
-+    for (int v = 2; v <= 4 && r == EOS_EResult::EOS_InvalidParameters; v++) {
-+        aio.ApiVersion = v;
-+        inner.ApiVersion = v;
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
++        // Last resort: a few SDK builds do the Android binding themselves once the VM is stored.
++        Log("EOS_Initialize (android options) -> %s, retrying without them", EOS_EResult_ToString(r));
++        io.SystemInitializeOptions = nullptr;
 +        r = EOS_Initialize(&io);
 +    }
 +#endif
