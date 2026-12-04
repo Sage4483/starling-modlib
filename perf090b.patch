@@ -749,7 +749,7 @@ index b76b11e..0000000
 -    }
 -}
 diff --git a/crates/horizon-client/src/android.rs b/crates/horizon-client/src/android.rs
-index 27c4fa2..a88539d 100644
+index 27c4fa2..86782bd 100644
 --- a/crates/horizon-client/src/android.rs
 +++ b/crates/horizon-client/src/android.rs
 @@ -188,8 +188,7 @@ fn library_dir() -> Option<PathBuf> {
@@ -762,16 +762,25 @@ index 27c4fa2..a88539d 100644
      let mut asset = APP.get()?.asset_manager().open(&name)?;
      let mut bytes = Vec::new();
      std::io::Read::read_to_end(&mut asset, &mut bytes).ok()?;
-@@ -1610,6 +1609,7 @@ pub fn main(
+@@ -1610,6 +1609,16 @@ pub fn main(
          asset,
          keep_working,
      });
-+    crate::enderlink_native::install();
++    // EnderLink 的桥要用游戏自己的 JNI 世界：EOS 的 Android SDK 初始化时把 JavaVM/JNIEnv/Activity 存起来，
++    // 它自己 dlopen("libart.so") 在 Android 10 以后拿不到，报的就是 EOS_Android_JavaVMNotStored。
++    {
++        let vm = app.vm_as_ptr();
++        let env = unsafe { jni::JavaVM::from_raw(vm.cast()) }
++            .ok()
++            .and_then(|vm| vm.get_env().ok().map(|env| env.get_native_interface()))
++            .unwrap_or(std::ptr::null_mut());
++        crate::enderlink_native::install(vm, env.cast(), app.activity_as_ptr());
++    }
      horizon_protocol::set_name_servers(dns_servers);
      let _ = ARGS.set(args.clone());
      let _ = APP.set(app);
 diff --git a/crates/horizon-client/src/android_control_ui.rs b/crates/horizon-client/src/android_control_ui.rs
-index 5b6441a..c855cad 100644
+index 5b6441a..2d3b9eb 100644
 --- a/crates/horizon-client/src/android_control_ui.rs
 +++ b/crates/horizon-client/src/android_control_ui.rs
 @@ -33,6 +33,8 @@ pub struct TouchUi {
@@ -810,7 +819,16 @@ index 5b6441a..c855cad 100644
      /// The naming field of a preset dialog was tapped: show the system keyboard.
      EditPresetField(bool),
      /// Adjust real-time 3D world resolution scale percentage (25%..=100%) without recreating UI surface.
-@@ -2356,6 +2371,7 @@ impl TouchUi {
+@@ -2349,13 +2364,14 @@ impl TouchUi {
+                 return Some(InGameMenuAction::Close);
+             }
+ 
+-            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
++            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced, EnderLink)
+             let tab_start_y = dy + 54.0;
+-            for ti in 0..5u8 {
++            for ti in 0..6u8 {
+                 let ty = tab_start_y + ti as f32 * 39.0;
                  if inside([dx + 10.0, ty, side_w - 16.0, 35.0]) {
                      if self.hub_tab != ti {
                          self.hub_tab = ti;
@@ -818,82 +836,68 @@ index 5b6441a..c855cad 100644
                          self.hub_scroll = 0.0;
                          self.tab_anim.set(0.0);
                          self.last_anim_tick.set(None);
-@@ -2690,6 +2706,37 @@ impl TouchUi {
+@@ -2690,6 +2706,28 @@ impl TouchUi {
                      return Some(InGameMenuAction::ToggleInventoryControls);
                  }
              }
-+            _ if self.hub_tab == 4 && self.hub_sub == 1 => {
-+                // EnderLink page: the room-code buttons, then the way back.
-+                let half = (cw - 10.0) * 0.5;
-+                let host_y = body_y + 112.0;
-+                if inside([cx, host_y, half, 40.0]) {
-+                    return Some(InGameMenuAction::EnderLinkHost);
-+                }
-+                if inside([cx + half + 10.0, host_y, half, 40.0]) {
-+                    return Some(InGameMenuAction::EnderLinkJoin);
-+                }
-+                let copy_y = body_y + 158.0;
-+                if inside([cx, copy_y, half, 40.0]) {
-+                    return Some(InGameMenuAction::EnderLinkCopy);
-+                }
-+                if inside([cx + half + 10.0, copy_y, half, 40.0]) {
-+                    return Some(InGameMenuAction::EnderLinkStop);
-+                }
-+                let code_y = body_y + 204.0;
-+                if inside([cx, code_y, half, 40.0]) {
-+                    return Some(InGameMenuAction::EnderLinkNewCode);
-+                }
-+                if inside([cx + half + 10.0, code_y, half, 40.0]) {
-+                    return Some(InGameMenuAction::EnderLinkLock);
-+                }
-+                let back_w = 116.0f32.min(cw);
-+                if inside([cx, body_y + 286.0, back_w, 34.0]) {
-+                    self.hub_sub = 0;
-+                    self.hub_scroll = 0.0;
-+                    return Some(InGameMenuAction::Close);
++            _ if self.hub_tab == 5 => {
++                // Tab 5: EnderLink (房间号联机): 一整页按钮，和推荐/操作那些页并列。
++                let row_h = 44.0;
++                let gap = 8.0;
++                let first = body_y + 112.0;
++                for (i, action) in [
++                    InGameMenuAction::EnderLinkHost,
++                    InGameMenuAction::EnderLinkJoin,
++                    InGameMenuAction::EnderLinkCopy,
++                    InGameMenuAction::EnderLinkStop,
++                    InGameMenuAction::EnderLinkNewCode,
++                    InGameMenuAction::EnderLinkLock,
++                ]
++                .into_iter()
++                .enumerate()
++                {
++                    let ry = first + i as f32 * (row_h + gap);
++                    if inside([cx, ry, cw, row_h]) {
++                        return Some(action);
++                    }
 +                }
 +            }
              _ => {
                  // Tab 3: Advanced & Quick Actions
                  let row_h = 46.0;
-@@ -2727,13 +2774,19 @@ impl TouchUi {
-                     self.floating_menu = false;
-                     return Some(InGameMenuAction::OpenKeyboard);
-                 }
--                let send_y = body_y + 244.0;
-+                let el_y = body_y + 244.0;
-+                if inside([cx, el_y, cw, 40.0]) {
-+                    self.hub_sub = 1;
-+                    self.hub_scroll = 0.0;
-+                    return Some(InGameMenuAction::Close);
-+                }
-+                let send_y = body_y + 292.0;
-                 if inside([cx, send_y, cw, 40.0]) {
-                     self.custom_input_picker =
-                         crate::android_controls::PickerStep::AskInputType { event_slot: 0 };
-                     return Some(InGameMenuAction::Close);
-                 }
--                let sys_y = body_y + 292.0;
-+                let sys_y = body_y + 340.0;
-                 let half = (cw - 10.0) * 0.5;
-                 if inside([cx, sys_y, half, 38.0]) {
-                     self.floating_menu = false;
-@@ -2993,7 +3046,8 @@ impl TouchUi {
+@@ -2957,13 +2995,14 @@ impl TouchUi {
+         ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
+         ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "完成");
+ 
+-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
+-        let tabs: [(Icon, &str); 5] = [
++        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced, EnderLink)
++        let tabs: [(Icon, &str); 6] = [
+             (Icon::HorizonLogo, "推荐"),
+             (Icon::Gamepad, "操作"),
+             (Icon::Crosshair, "瞄准"),
+             (Icon::MicrosoftGrid, "按钮"),
+             (Icon::Flask, "高级"),
++            (Icon::Share, "联机"),
+         ];
+         let tab_start_y = dy + 54.0;
+         for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
+@@ -2993,7 +3032,8 @@ impl TouchUi {
              1 => 430.0,
              2 => 470.0,
              3 => 350.0,
 -            _ => 340.0,
-+            _ if self.hub_sub == 1 => 340.0,
-+            _ => 436.0,
++            5 => 470.0,
++            _ => 388.0,
          };
          let max_scroll = (content_height - body_h).max(0.0);
          self.hub_max_scroll.set(max_scroll);
-@@ -3820,6 +3874,129 @@ impl TouchUi {
+@@ -3820,6 +3860,119 @@ impl TouchUi {
                      None,
                  );
              }
-+            _ if self.hub_sub == 1 => {
-+                // EnderLink: the room-code network, driven through libenderlink_bridge.so.
++            5 => {
++                // Tab 5: EnderLink（房间号联机）— 一整页，和推荐/操作那些页并列。
 +                let link = crate::enderlink::snapshot();
 +                ui.text(
 +                    Face::SemiBold,
@@ -901,7 +905,7 @@ index 5b6441a..c855cad 100644
 +                    cx,
 +                    body_y,
 +                    muted_c,
-+                    "EnderLink 联机：房间号联机（Epic Online Services P2P）",
++                    "EnderLink 联机（房间号 · Epic Online Services P2P）",
 +                );
 +                let status_y = body_y + 18.0;
 +                ui.rounded(cx, status_y, cw, 84.0, 10.0, card_bg);
@@ -943,128 +947,71 @@ index 5b6441a..c855cad 100644
 +                    ui.text(Face::SemiBold, 9.4, cx + 12.0, ly, muted_c, k);
 +                    ui.text(Face::SemiBold, 10.2, cx + 52.0, ly - 0.5, text_c, v);
 +                }
-+                let last_log = link.log.last().cloned().unwrap_or_default();
++                let last_log = link
++                    .log
++                    .last()
++                    .cloned()
++                    .unwrap_or_else(|| link.workdir.clone());
 +                if !last_log.is_empty() {
-+                    let clipped: String = last_log.chars().take(64).collect();
-+                    ui.text(
-+                        Face::Regular,
-+                        8.4,
-+                        cx,
-+                        status_y + 71.0,
-+                        muted_c,
-+                        &clipped,
-+                    );
++                    let clipped: String = last_log.chars().take(70).collect();
++                    ui.text(Face::Regular, 8.4, cx, status_y + 71.0, muted_c, &clipped);
 +                }
-+                let half = (cw - 10.0) * 0.5;
-+                let button = |ui: &mut Ui<'_>, x: f32, y: f32, label: &str, primary: bool| {
++                let row_h = 44.0;
++                let gap = 8.0;
++                let first = body_y + 112.0;
++                let labels: [(&str, bool); 6] = [
++                    ("创建房间（没开局域网会自动开）", true),
++                    ("加入房间（读剪贴板里的房间号）", true),
++                    ("复制房间号", false),
++                    ("停止联机", false),
++                    ("换一个房间号", false),
++                    (
++                        if link.locked {
++                            "解锁房间"
++                        } else {
++                            "锁定房间（新玩家进不来）"
++                        },
++                        false,
++                    ),
++                ];
++                for (i, (label, primary)) in labels.into_iter().enumerate() {
++                    let ry = first + i as f32 * (row_h + gap);
 +                    if primary {
-+                        ui.rounded(x, y, half, 40.0, 10.0, card_sel);
-+                        ui.border(x, y, half, 40.0, 10.0, accent);
++                        ui.rounded(cx, ry, cw, row_h, 10.0, card_sel);
++                        ui.border(cx, ry, cw, row_h, 10.0, accent);
 +                    } else {
-+                        ui.rounded(x, y, half, 40.0, 10.0, card_bg);
-+                        ui.border(x, y, half, 40.0, 10.0, border_c);
++                        ui.rounded(cx, ry, cw, row_h, 10.0, card_bg);
++                        ui.border(cx, ry, cw, row_h, 10.0, border_c);
 +                    }
 +                    ui.centered_fit(
 +                        Face::SemiBold,
-+                        10.4,
-+                        [x + 2.0, y, half - 4.0, 40.0],
++                        10.6,
++                        [cx + 4.0, ry, cw - 8.0, row_h],
 +                        if primary { accent_hi } else { text_c },
 +                        label,
 +                    );
-+                };
-+                let row1 = body_y + 112.0;
-+                button(&mut ui, cx, row1, "开房（先对局域网开放）", true);
-+                button(&mut ui, cx + half + 10.0, row1, "加入（读剪贴板）", true);
-+                let row2 = body_y + 158.0;
-+                button(&mut ui, cx, row2, "复制房间号", false);
-+                button(&mut ui, cx + half + 10.0, row2, "停止房间", false);
-+                let row3 = body_y + 204.0;
-+                button(&mut ui, cx, row3, "换一个房间号", false);
-+                button(
-+                    &mut ui,
-+                    cx + half + 10.0,
-+                    row3,
-+                    if link.locked { "解锁房间" } else { "锁定房间" },
-+                    false,
++                }
++                let note_y = first + 6.0 * (row_h + gap) + 8.0;
++                ui.text(
++                    Face::Regular,
++                    8.4,
++                    cx,
++                    note_y,
++                    muted_c,
++                    "开房：点「创建房间」→ 房间号出现后复制给朋友（没开局域网会自己开）",
 +                );
 +                ui.text(
 +                    Face::Regular,
 +                    8.4,
 +                    cx,
-+                    body_y + 252.0,
++                    note_y + 14.0,
 +                    muted_c,
-+                    "开房：暂停菜单「对局域网开放」→ 点开房 → 把房间号发给朋友",
-+                );
-+                ui.text(
-+                    Face::Regular,
-+                    8.4,
-+                    cx,
-+                    body_y + 266.0,
-+                    muted_c,
-+                    "加入：复制朋友给的房间号 → 点加入，桥会连到 127.0.0.1 的隧道",
-+                );
-+                let back_y = body_y + 286.0;
-+                let back_w = 116.0f32.min(cw);
-+                ui.rounded(cx, back_y, back_w, 34.0, 9.0, card_sel);
-+                ui.border(cx, back_y, back_w, 34.0, 9.0, accent);
-+                ui.centered_fit(
-+                    Face::SemiBold,
-+                    10.4,
-+                    [cx, back_y, back_w, 34.0],
-+                    accent_hi,
-+                    "‹ 返回高级",
++                    "加入：复制朋友的房间号 → 点「加入房间」",
 +                );
 +            }
              _ => {
                  // Tab 3: Advanced & Quick Actions
                  ui.text(
-@@ -3909,7 +4086,36 @@ impl TouchUi {
-                         lbl,
-                     );
-                 }
--                let send_y = body_y + 244.0;
-+                let el_y = body_y + 244.0;
-+                ui.rounded(cx, el_y, cw, 40.0, 10.0, card_bg);
-+                ui.border(cx, el_y, cw, 40.0, 10.0, border_c);
-+                ui.icon(Icon::Gamepad, cx + 12.0, el_y + 11.0, 18.0, accent_hi);
-+                ui.text(
-+                    Face::SemiBold,
-+                    10.8,
-+                    cx + 38.0,
-+                    el_y + 5.0,
-+                    text_c,
-+                    "EnderLink 联机（房间号）",
-+                );
-+                ui.text(
-+                    Face::Regular,
-+                    8.8,
-+                    cx + 38.0,
-+                    el_y + 21.0,
-+                    muted_c,
-+                    "Epic Online Services P2P：开房 / 用 8 位房间号加入",
-+                );
-+                ui.text(
-+                    Face::SemiBold,
-+                    13.5,
-+                    cx + cw - 18.0,
-+                    el_y + 11.0,
-+                    accent_hi,
-+                    "›",
-+                );
-+
-+                let send_y = body_y + 292.0;
-                 ui.rounded(cx, send_y, cw, 40.0, 10.0, card_sel);
-                 ui.border(cx, send_y, cw, 40.0, 10.0, accent);
-                 ui.icon(Icon::Gamepad, cx + 12.0, send_y + 11.0, 18.0, accent_hi);
-@@ -3938,7 +4144,7 @@ impl TouchUi {
-                     "›",
-                 );
- 
--                let sys_y = body_y + 292.0;
-+                let sys_y = body_y + 340.0;
-                 let half = (cw - 10.0) * 0.5;
-                 ui.rounded(
-                     cx,
 diff --git a/crates/horizon-client/src/client_lib.rs b/crates/horizon-client/src/client_lib.rs
 index 95054b1..f7c1ef2 100644
 --- a/crates/horizon-client/src/client_lib.rs
@@ -1088,10 +1035,10 @@ index 95054b1..f7c1ef2 100644
  pub mod block_entity_item;
 diff --git a/crates/horizon-client/src/enderlink.rs b/crates/horizon-client/src/enderlink.rs
 new file mode 100644
-index 0000000..cf0cae8
+index 0000000..8a1dc02
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink.rs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,109 @@
 +//! EnderLink 房间号联机：Control Hub 页要显示的接口，与真正动手的那一侧分开。
 +//!
 +//! `horizon-client-lib` 不许 unsafe，而桥要通过 `dlopen` 载入；所以状态与按钮在这里（纯数据 + 函数表），
@@ -1132,12 +1079,14 @@ index 0000000..cf0cae8
 +    pub join_addr: String,
 +    /// 最近几行日志，最后一行最新。
 +    pub log: Vec<String>,
++    /// 桥的工作目录（`bridge.log` 就在里面），启动后才有。
++    pub workdir: String,
 +}
 +
 +/// 真正干活的函数表，由 Android 侧注册。
 +pub struct Ops {
 +    pub snapshot: fn() -> Snapshot,
-+    pub host: fn() -> String,
++    pub host: fn(u16) -> String,
 +    pub join: fn() -> String,
 +    pub copy: fn() -> String,
 +    pub stop: fn(),
@@ -1165,9 +1114,11 @@ index 0000000..cf0cae8
 +    OPS.get().map(|o| (o.snapshot)()).unwrap_or_default()
 +}
 +
-+/// 开房：探测本机局域网端口并把世界挂上房间。
-+pub fn host() -> String {
-+    OPS.get().map(|o| (o.host)()).unwrap_or_else(missing)
++/// 开房：把世界挂上房间。`port` 是游戏自己报的局域网端口（0 = 还没对局域网开放）。
++pub fn host(port: u16) -> String {
++    OPS.get()
++        .map(|o| (o.host)(port))
++        .unwrap_or_else(missing)
 +}
 +
 +/// 加入：读剪贴板里的房间号。
@@ -1199,10 +1150,10 @@ index 0000000..cf0cae8
 +}
 diff --git a/crates/horizon-client/src/enderlink_native.rs b/crates/horizon-client/src/enderlink_native.rs
 new file mode 100644
-index 0000000..f8aaa11
+index 0000000..4da64ea
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink_native.rs
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,501 @@
 +//! Android 侧的 EnderLink：把 APK 里的 `libenderlink_bridge.so` 载起来，按桌面那套管道协议驱动它。
 +//!
 +//! 桌面上 EnderLink 模组会拉起 `enderlink-bridge.exe`，用 stdin/stdout 说话。手机上不行：EOS 的 Android
@@ -1219,7 +1170,7 @@ index 0000000..f8aaa11
 +#![cfg(target_os = "android")]
 +
 +use std::ffi::{CStr, c_char, c_int, c_void};
-+use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, Ordering};
 +use std::sync::{Mutex, OnceLock};
 +
 +use crate::enderlink::Snapshot;
@@ -1294,6 +1245,7 @@ index 0000000..f8aaa11
 +    joining: String::new(),
 +    join_addr: String::new(),
 +    log: Vec::new(),
++    workdir: String::new(),
 +});
 +
 +struct Api {
@@ -1301,6 +1253,7 @@ index 0000000..f8aaa11
 +    start: unsafe extern "C" fn(*const c_char, *const c_char) -> c_int,
 +    command: unsafe extern "C" fn(*const c_char),
 +    set_cb: unsafe extern "C" fn(unsafe extern "C" fn(*const c_char, *mut c_void), *mut c_void),
++    set_android: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>,
 +    stop: unsafe extern "C" fn(),
 +}
 +
@@ -1325,6 +1278,7 @@ index 0000000..f8aaa11
 +        let start = dlsym(handle, c"el_start".as_ptr());
 +        let command = dlsym(handle, c"el_command".as_ptr());
 +        let set_cb = dlsym(handle, c"el_set_event_cb".as_ptr());
++        let set_android = dlsym(handle, c"el_set_android".as_ptr());
 +        let stop = dlsym(handle, c"el_stop".as_ptr());
 +        if version.is_null() || start.is_null() || command.is_null() || set_cb.is_null() {
 +            return None;
@@ -1344,6 +1298,14 @@ index 0000000..f8aaa11
 +                *mut c_void,
 +                unsafe extern "C" fn(unsafe extern "C" fn(*const c_char, *mut c_void), *mut c_void),
 +            >(set_cb),
++            set_android: if set_android.is_null() {
++                None
++            } else {
++                Some(std::mem::transmute::<
++                    *mut c_void,
++                    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
++                >(set_android))
++            },
 +            stop: if stop.is_null() {
 +                no_stop
 +            } else {
@@ -1423,6 +1385,32 @@ index 0000000..f8aaa11
 +    }
 +}
 +
++/// 游戏自己的 JNI 世界（`android.rs` 安装时给）：EOS 的 Android SDK 初始化时会把它们存起来。
++static JAVA_VM: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
++static JNI_ENV: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
++static ACTIVITY: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
++
++/// 桥的工作目录：`bridge.log`、`eos-cache`、`room.txt` 都在里面，页面上也把它显示出来。
++static WORKDIR: OnceLock<String> = OnceLock::new();
++
++/// 能写进东西的目录，先试游戏文件夹（手机上用文件管理器看得见），再试私有的。
++fn pick_workdir() -> String {
++    let mut candidates = vec![crate::logging::game_home().join("enderlink")];
++    candidates.push(crate::logging::private_home().join("enderlink"));
++    candidates.push(crate::logging::data_dir().join("enderlink"));
++    for dir in candidates {
++        if std::fs::create_dir_all(&dir).is_err() {
++            continue;
++        }
++        let probe = dir.join(".probe");
++        if std::fs::write(&probe, b"ok").is_ok() {
++            let _ = std::fs::remove_file(&probe);
++            return dir.to_string_lossy().into_owned();
++        }
++    }
++    String::new()
++}
++
 +/// 载入并启动桥，只做一次；菜单点多少次都安全。
 +fn ensure_started() -> bool {
 +    static STARTED: OnceLock<bool> = OnceLock::new();
@@ -1433,9 +1421,16 @@ index 0000000..f8aaa11
 +            }
 +            return false;
 +        };
-+        let dir = crate::logging::data_dir().join("enderlink");
-+        let _ = std::fs::create_dir_all(&dir);
-+        let workdir = dir.to_string_lossy().into_owned();
++        let workdir = WORKDIR.get_or_init(pick_workdir).clone();
++        if workdir.is_empty() {
++            if let Ok(mut s) = STATE.lock() {
++                push_log(&mut s, "没有可写的目录放 bridge.log");
++            }
++            return false;
++        }
++        if let Ok(mut s) = STATE.lock() {
++            s.workdir = workdir.clone();
++        }
 +        let Ok(c_workdir) = std::ffi::CString::new(workdir.clone()) else {
 +            return false;
 +        };
@@ -1443,6 +1438,14 @@ index 0000000..f8aaa11
 +            return false;
 +        };
 +        unsafe {
++            // 先交代 JNI：EOS 的 Android 初始化要 JavaVM（拿不到就是 EOS_Android_JavaVMNotStored）。
++            if let Some(set) = api.set_android {
++                set(
++                    JAVA_VM.load(Ordering::SeqCst),
++                    JNI_ENV.load(Ordering::SeqCst),
++                    ACTIVITY.load(Ordering::SeqCst),
++                );
++            }
 +            (api.set_cb)(on_line, std::ptr::null_mut());
 +            if (api.start)(c_workdir.as_ptr(), cfg.as_ptr()) == 1 {
 +                let v = (api.version)();
@@ -1470,7 +1473,9 @@ index 0000000..f8aaa11
 +}
 +
 +/// 本进程监听在 0.0.0.0 上的端口：安卓没有 GetExtendedTcpTable，读 `/proc/net/tcp{,6}`，
-+/// 先按 inode 认出「自己的 socket」，再看状态 0A（LISTEN）。
++/// 先按 inode 认出「自己的 socket」，再看状态 0A（LISTEN）。安卓 10 起 `/proc/net` 常读不到，
++/// 所以现在端口由游戏自己给（`Game::lan_port`），这里留着当兜底。
++#[allow(dead_code)]
 +fn lan_port() -> Option<u16> {
 +    use std::collections::HashSet;
 +    let mut ours = HashSet::new();
@@ -1524,15 +1529,18 @@ index 0000000..f8aaa11
 +
 +/// 桥那边的 `host` 几秒不刷新就过期（桌面模组也是每秒发一次），所以开房时起个心跳线程。
 +static HOSTING: AtomicBool = AtomicBool::new(false);
++/// 心跳要一直报同一个端口：游戏那边给的，不再靠 `/proc` 猜。
++static HOST_PORT: AtomicU16 = AtomicU16::new(0);
 +
-+fn host_world() -> String {
++fn host_world(port: u16) -> String {
 +    if !ensure_started() {
 +        return "桥未能启动：这个包没带 libenderlink_bridge.so".into();
 +    }
-+    let Some(port) = lan_port() else {
++    if port == 0 {
 +        return "没找到开放到局域网的端口：先在暂停菜单里「对局域网开放」，再点开房".into();
-+    };
++    }
 +    HOSTING.store(true, Ordering::SeqCst);
++    HOST_PORT.store(port, Ordering::SeqCst);
 +    command(&format!("host {port} Horizon"));
 +    static BEAT: OnceLock<()> = OnceLock::new();
 +    BEAT.get_or_init(|| {
@@ -1542,7 +1550,8 @@ index 0000000..f8aaa11
 +                if !HOSTING.load(Ordering::SeqCst) {
 +                    break;
 +                }
-+                if let Some(port) = lan_port() {
++                let port = HOST_PORT.load(Ordering::SeqCst);
++                if port != 0 {
 +                    command(&format!("host {port} Horizon"));
 +                }
 +            }
@@ -1614,8 +1623,11 @@ index 0000000..f8aaa11
 +    STATE.lock().map(|s| s.clone()).unwrap_or_default()
 +}
 +
-+/// 启动时（`android.rs` 的安装处）注册给 Control Hub 页用。
-+pub fn install() {
++/// 启动时（`android.rs` 的安装处）注册给 Control Hub 页用，并把游戏自己的 JNI 世界交出去。
++pub fn install(java_vm: *mut c_void, jni_env: *mut c_void, activity: *mut c_void) {
++    JAVA_VM.store(java_vm, Ordering::SeqCst);
++    JNI_ENV.store(jni_env, Ordering::SeqCst);
++    ACTIVITY.store(activity, Ordering::SeqCst);
 +    crate::enderlink::install(crate::enderlink::Ops {
 +        snapshot: read_state,
 +        host: host_world,
@@ -18158,10 +18170,33 @@ index c068ec0..9b67051 100644
      }
  }
 diff --git a/crates/horizon-client/src/game/network/lan/mod.rs b/crates/horizon-client/src/game/network/lan/mod.rs
-index 9d0aed3..03359bf 100644
+index 9d0aed3..c910bb8 100644
 --- a/crates/horizon-client/src/game/network/lan/mod.rs
 +++ b/crates/horizon-client/src/game/network/lan/mod.rs
-@@ -2896,13 +2896,15 @@ impl Game<'_> {
+@@ -1177,6 +1177,22 @@ impl Game<'_> {
+         }
+     }
+ 
++    /// EnderLink 的「开房」要一个已经开到局域网的端口：没开就先开（ShareToLan 的默认值），再把端口给它。
++    pub(crate) fn open_lan_for_enderlink(&mut self) -> Option<u16> {
++        if let Some(port) = self.lan_port() {
++            return Some(port);
++        }
++        if self.title.is_some() || (self.remote.is_some() && self.integrated.is_none()) {
++            return None;
++        }
++        let _ = self.lan_open(LanSettings {
++            port: horizon_client::lan::available_port(),
++            guest_commands: false,
++            force_game_mode: true,
++        });
++        self.lan_port()
++    }
++
+     pub(super) fn lan_open(&mut self, settings: LanSettings) -> Result<()> {
+         let port = if let Some(server) = &self.integrated {
+             // ShareToLanScreen: IntegratedServer.publishServer.
+@@ -2896,13 +2912,15 @@ impl Game<'_> {
                  if serve_bots {
                      let root = (!self.world_root.as_os_str().is_empty())
                          .then(|| self.world_root.clone());
@@ -18359,7 +18394,7 @@ index ec10b12..5103934 100644
      word.trim().to_ascii_lowercase()
  }
 diff --git a/crates/horizon-client/src/game/starling/mobile_controls/mod.rs b/crates/horizon-client/src/game/starling/mobile_controls/mod.rs
-index ca74df8..468f7b8 100644
+index ca74df8..98088ce 100644
 --- a/crates/horizon-client/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/horizon-client/src/game/starling/mobile_controls/mod.rs
 @@ -96,7 +96,12 @@ impl Game<'_> {
@@ -18405,13 +18440,15 @@ index ca74df8..468f7b8 100644
              let result = if let Some(key) = horizon_client::keybinds::key_code(default) {
                  self.mapped_key(
                      key,
-@@ -1704,6 +1725,40 @@ impl Game<'_> {
+@@ -1704,6 +1725,42 @@ impl Game<'_> {
                          ));
                      }
                  }
 +                // EnderLink: the bridge lives in the APK (libenderlink_bridge.so); these run it.
 +                InGameMenuAction::EnderLinkHost => {
-+                    let msg = crate::enderlink::host();
++                    // 端口由游戏自己给（安卓 10 以后读不到 /proc/net）：没对局域网开放就先开。
++                    let port = self.open_lan_for_enderlink().unwrap_or(0);
++                    let msg = crate::enderlink::host(port);
 +                    self.system_message(horizon_client::text::Text::literal(msg));
 +                }
 +                InGameMenuAction::EnderLinkJoin => {
@@ -47041,10 +47078,10 @@ index 0000000..b86274f
 +}
 diff --git a/packaging/android/enderlink/native/src/el_api.cpp b/packaging/android/enderlink/native/src/el_api.cpp
 new file mode 100644
-index 0000000..973bf0c
+index 0000000..449dc75
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/el_api.cpp
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,127 @@
 +// enderlink-bridge on Android: the same bridge as a library, inside the game's process.
 +//
 +// Windows runs enderlink-bridge.exe behind stdin / stdout. A phone cannot: the EOS Android SDK stores the process's
@@ -47081,10 +47118,21 @@ index 0000000..973bf0c
 +}
 +}  // namespace
 +
++// The game hands these over (el_set_android): its own JavaVM, a JNIEnv and the NativeActivity. The EOS SDK wants
++// all three in EOS_Android_InitializeOptionsInternal, and dlopen("libart.so") is refused on newer Android.
++void *g_javaVm = nullptr;
++void *g_jniEnv = nullptr;
++void *g_activity = nullptr;
++
 +extern "C" void *ElAndroidJavaVm() {
++    if (g_javaVm) return g_javaVm;
 +    static void *vm = CreatedJavaVm();
 +    return vm;
 +}
++
++extern "C" void *ElAndroidJniEnv() { return g_jniEnv; }
++
++extern "C" void *ElAndroidActivity() { return g_activity; }
 +#endif
 +
 +extern "C" {
@@ -47093,6 +47141,15 @@ index 0000000..973bf0c
 +    g_emitSink = cb;
 +    g_emitUser = user;
 +}
++
++#ifdef __ANDROID__
++/// The game's JNI world, before el_start: JavaVM, a JNIEnv of an attached thread, the NativeActivity.
++void el_set_android(void *javaVm, void *jniEnv, void *activity) {
++    g_javaVm = javaVm;
++    g_jniEnv = jniEnv;
++    g_activity = activity;
++}
++#endif
 +
 +/// The bridge's own version, for the panel's header (kVersion in version.h).
 +const char *el_version() { return kVersion; }
@@ -47682,10 +47739,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..f74268a
+index 0000000..8c25980
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,328 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47699,10 +47756,20 @@ index 0000000..f74268a
 +// JavaVM passed here and refuses to initialize without one, which is why Android runs this bridge in the game's
 +// own process instead of beside it.
 +extern "C" void *ElAndroidJavaVm();
++extern "C" void *ElAndroidJniEnv();
++extern "C" void *ElAndroidActivity();
 +struct ElAndroidInitOptions {
 +    int32_t ApiVersion;
 +    void *Reserved;
 +    void *OptionalInternalInitializeOptions;
++};
++// EOS_Android_InitializeOptionsInternal: the SDK stores these and refuses to initialize without a JavaVM
++// (EOS_Android_JavaVMNotStored). The game hands them over with el_set_android.
++struct ElAndroidInternalOptions {
++    int32_t ApiVersion;
++    void *JavaVM;
++    void *JNIEnv;
++    void *Activity;
 +};
 +#endif
 +
@@ -47713,15 +47780,23 @@ index 0000000..f74268a
 +    io.ProductVersion = "1.0";
 +#ifdef __ANDROID__
 +    ElAndroidInitOptions aio{};
++    ElAndroidInternalOptions inner{};
 +    aio.ApiVersion = 1;
-+    aio.Reserved = ElAndroidJavaVm();  // the game's JavaVM, from libart
-+    if (aio.Reserved) io.SystemInitializeOptions = &aio;
++    aio.Reserved = ElAndroidJavaVm();  // the game's JavaVM
++    inner.ApiVersion = 1;
++    inner.JavaVM = ElAndroidJavaVm();
++    inner.JNIEnv = ElAndroidJniEnv();
++    inner.Activity = ElAndroidActivity();
++    if (inner.JavaVM) aio.OptionalInternalInitializeOptions = &inner;
++    Log("EOS android: vm=%p env=%p activity=%p", inner.JavaVM, inner.JNIEnv, inner.Activity);
++    if (aio.Reserved || inner.JavaVM) io.SystemInitializeOptions = &aio;
 +#endif
 +    EOS_EResult r = EOS_Initialize(&io);
 +#ifdef __ANDROID__
 +    // EOS_ANDROID_INITIALIZE_API_LATEST has moved: take the first version the SDK accepts.
 +    for (int v = 2; v <= 4 && r == EOS_EResult::EOS_InvalidParameters; v++) {
 +        aio.ApiVersion = v;
++        inner.ApiVersion = v;
 +        r = EOS_Initialize(&io);
 +    }
 +#endif
