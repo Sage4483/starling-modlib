@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..dc2a500
+index 0000000..5fe30f0
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,389 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47785,21 +47785,46 @@ index 0000000..dc2a500
 +// System.loadLibrary. This bridge is a plain .so opened from the game, so libEOSSDK.so's JNI_OnLoad never runs and
 +// every EOS_Initialize afterwards fails with EOS_Android_JavaVMNotStored (17000). Call it ourselves, from a thread
 +// attached to the game's VM.
-+static void StoreJavaVmInEosSdk(void *javaVm) {
-+    if (!javaVm) return;
++// The pump thread stays attached to the game's VM for its whole life: EOS keeps the JNIEnv it is handed and uses it
++// on this thread later, and a JNIEnv is only valid on the thread it belongs to (detaching right after JNI_OnLoad
++// crashed inside EOS_Initialize).
++static JavaVM *g_pumpVm = nullptr;
++static JNIEnv *g_pumpEnv = nullptr;
++static bool g_pumpAttached = false;
++
++static void AttachPumpThread() {
++    void *vm = ElAndroidJavaVm();
++    if (!vm) return;
++    g_pumpVm = (JavaVM *)vm;
++    if (g_pumpVm->GetEnv((void **)&g_pumpEnv, JNI_VERSION_1_6) == JNI_OK) return;
++    if (g_pumpVm->AttachCurrentThread(&g_pumpEnv, nullptr) == JNI_OK) {
++        g_pumpAttached = true;
++        Log("EOS android: pump thread attached, env=%p", (void *)g_pumpEnv);
++    } else {
++        Log("EOS android: AttachCurrentThread failed");
++    }
++}
++
++static void DetachPumpThread() {
++    if (g_pumpAttached && g_pumpVm) {
++        g_pumpVm->DetachCurrentThread();
++        g_pumpAttached = false;
++        g_pumpEnv = nullptr;
++    }
++}
++
++static void StoreJavaVmInEosSdk() {
++    if (!g_pumpVm || !g_pumpEnv) {
++        Log("EOS android: no attached JVM on the pump thread, skipping JNI_OnLoad");
++        return;
++    }
 +    auto onLoad = (jint(*)(JavaVM *, void *))dlsym(RTLD_DEFAULT, "JNI_OnLoad");
 +    if (!onLoad) {
 +        Log("EOS android: JNI_OnLoad missing from libEOSSDK.so");
 +        return;
 +    }
-+    auto vm = (JavaVM *)javaVm;
-+    JNIEnv *env = nullptr;
-+    bool attached = false;
-+    jint got = vm->GetEnv((void **)&env, JNI_VERSION_1_6);
-+    if (got == JNI_EDETACHED && vm->AttachCurrentThread(&env, nullptr) == JNI_OK) attached = true;
-+    jint version = onLoad(vm, nullptr);
-+    Log("EOS android: JNI_OnLoad -> %d (GetEnv %d, attached %d)", (int)version, (int)got, attached ? 1 : 0);
-+    if (attached) vm->DetachCurrentThread();
++    jint version = onLoad(g_pumpVm, nullptr);
++    Log("EOS android: JNI_OnLoad -> %d", (int)version);
 +}
 +#endif
 +
@@ -47815,12 +47840,12 @@ index 0000000..dc2a500
 +    aio.Reserved = ElAndroidJavaVm();  // ApiVersion 1 wants the stored VM back in Reserved
 +    inner.ApiVersion = 1;
 +    inner.JavaVM = ElAndroidJavaVm();
-+    inner.JNIEnv = ElAndroidJniEnv();
++    inner.JNIEnv = g_pumpEnv ? (void *)g_pumpEnv : ElAndroidJniEnv();
 +    inner.Activity = ElAndroidActivity();
 +    if (inner.JavaVM) aio.OptionalInternalInitializeOptions = &inner;
 +    Log("EOS android: vm=%p env=%p activity=%p", inner.JavaVM, inner.JNIEnv, inner.Activity);
 +    // Before EOS_Initialize: the SDK only knows a JavaVM once its own JNI_OnLoad has run.
-+    StoreJavaVmInEosSdk(inner.JavaVM);
++    StoreJavaVmInEosSdk();
 +    if (aio.Reserved || inner.JavaVM) io.SystemInitializeOptions = &aio;
 +#endif
 +    EOS_EResult r = EOS_Initialize(&io);
@@ -48016,10 +48041,16 @@ index 0000000..dc2a500
 +
 +void PumpThread() {
 +    TimerResolutionBegin();
++#ifdef __ANDROID__
++    AttachPumpThread();
++#endif
 +    if (!InitEos()) {
 +        // show the failure in the overlay instead of "connecting" forever
 +        if (g_loginError.empty()) g_loginError = "init failed (see bridge.log)";
 +        PushState();
++#ifdef __ANDROID__
++        DetachPumpThread();
++#endif
 +        TimerResolutionEnd();
 +        return;
 +    }
@@ -48090,6 +48121,9 @@ index 0000000..dc2a500
 +    }
 +    EOS_Platform_Release(g_plat);
 +    EOS_Shutdown();
++#ifdef __ANDROID__
++    DetachPumpThread();
++#endif
 +    TimerResolutionEnd();
 +}
 +
