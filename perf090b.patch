@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..10292df
+index 0000000..42564b3
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,528 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47827,14 +47827,32 @@ index 0000000..10292df
 +}
 +
 +#include <csignal>
++#include <csetjmp>
 +#include <fcntl.h>
 +#include <unistd.h>
 +
 +// A crash inside EOS leaves bridge.log ending mid-sentence, which says nothing about where it died. These handlers
 +// append the signal and the faulting address before re-raising, so the last thing in the log is the crash itself.
 +static char g_crashPath[512];
++// A guard around one SDK call: if it takes SIGSEGV we log it and longjmp back to the caller instead of dying, so a build
++// can try several initialization layouts in the same session instead of one crash per 20-minute build.
++static sigjmp_buf g_guard;
++static volatile sig_atomic_t g_guardArmed = 0;
 +static void CrashHandler(int sig, siginfo_t *info, void *ctx) {
 +    (void)ctx;
++    if (g_guardArmed) {
++        g_guardArmed = 0;
++        char buf[160];
++        int n = snprintf(buf, sizeof buf, "*** guarded call crashed: signal %d addr=%p ***\n", sig,
++                         info ? info->si_addr : nullptr);
++        int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
++        if (fd >= 0) {
++            ssize_t w = write(fd, buf, (size_t)n);
++            (void)w;
++            close(fd);
++        }
++        siglongjmp(g_guard, 1);
++    }
 +    char buf[256];
 +    int n = snprintf(buf, sizeof buf, "*** CRASH signal %d addr=%p ***\n", sig,
 +                     info ? info->si_addr : nullptr);
@@ -47860,30 +47878,12 @@ index 0000000..10292df
 +    sigaction(SIGILL, &sa, nullptr);
 +}
 +
-+// libEOSSDK.so loaded by the app: RTLD_DEFAULT does not see its symbols unless it was opened RTLD_GLOBAL, and
-+// another library in the process may also export JNI_OnLoad, so everything below resolves symbols on this handle.
-+static void *EosLib() {
-+    static void *h = nullptr;
-+    if (!h) {
-+        h = dlopen("libEOSSDK.so", RTLD_NOW | RTLD_NOLOAD);
-+        if (!h) h = dlopen("libEOSSDK.so", RTLD_NOW);
-+    }
-+    return h;
-+}
-+
-+static const char *EosVersion() {
-+    void *h = EosLib();
-+    auto f = h ? (const char *(*)())dlsym(h, "EOS_GetVersion") : nullptr;
-+    return f ? f() : "unknown";
-+}
-+
 +static void StoreJavaVmInEosSdk() {
 +    if (!g_pumpVm || !g_pumpEnv) {
 +        Log("EOS android: no attached JVM on the pump thread, skipping JNI_OnLoad");
 +        return;
 +    }
-+    void *h = EosLib();
-+    auto onLoad = (jint(*)(JavaVM *, void *))(h ? dlsym(h, "JNI_OnLoad") : nullptr);
++    auto onLoad = (jint(*)(JavaVM *, void *))dlsym(RTLD_DEFAULT, "JNI_OnLoad");
 +    if (!onLoad) {
 +        Log("EOS android: JNI_OnLoad missing from libEOSSDK.so");
 +        return;
@@ -47930,24 +47930,78 @@ index 0000000..10292df
 +    // EOS's own error lines go to bridge.log before anything is created, so a failed create explains itself.
 +    EOS_Logging_SetCallback(OnEosLog);
 +    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
-+    // The documented Android recipe, and the only combination that has never crashed here: the normal (desktop)
-+    // EOS_InitializeOptions layout, with SystemInitializeOptions pointing at the android block that carries the
-+    // JavaVM. Anything else - the mobile-style layout with ProductId/SandboxId/DeploymentId up front, or no android
-+    // block at all - lands EOS in UnexpectedError or segfaults inside EOS_Initialize (#195, #196).
-+    // One shot only: EOS_Initialize flips a global "configured" flag even when it fails, so a second attempt in the
-+    // same process can only ever answer EOS_AlreadyConfigured (that is what happened in #193/#194).
++    // Layout attempts, in order of likelihood. Each one is wrapped in the SIGSEGV guard: a wrong layout makes the SDK
++    // dereference garbage inside EOS_Initialize, which killed the process in #195 (#196) and #197 (# header+android),
++    // and every crash cost a 20-minute rebuild. With the guard, one build tests all of them and the log says which.
 +    ElAndroidInitOptions aio1{};
 +    aio1.ApiVersion = 1;
 +    aio1.Reserved = ElAndroidJavaVm();
-+    io.SystemInitializeOptions = &aio1;
-+    Log("EOS sdk version: %s", EosVersion());
-+    LogFile("EOS: calling EOS_Initialize (header + android options)");
-+    EOS_EResult r = EOS_Initialize(&io);
-+    Log("EOS_Initialize (header + android options) -> %s", EOS_EResult_ToString(r));
-+    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
-+        LogFile("EOS: calling EOS_Platform_Create");
++    ElAndroidInternalOptions aint{};
++    aint.ApiVersion = 1;
++    aint.JavaVM = ElAndroidJavaVm();
++    aint.JNIEnv = g_pumpEnv;
++    aint.Activity = ElAndroidActivity();
++    ElAndroidInitOptions aio2{};
++    aio2.ApiVersion = 2;
++    aio2.OptionalInternalInitializeOptions = &aint;
++    // pre-1.16 layout: ProductId/SandboxId/DeploymentId in the first three pointer slots
++    struct LegacyOptions {
++        int32_t ApiVersion;
++        const char *ProductId;
++        const char *SandboxId;
++        const char *DeploymentId;
++        const char *ProductName;
++        const char *ProductVersion;
++        void *Reserved;
++        void *SystemInitializeOptions;
++        void *OverrideThreadAffinity;
++    } legacy{};
++    legacy.ApiVersion = EOS_INITIALIZE_API_LATEST;
++    legacy.ProductId = pid.c_str();
++    legacy.SandboxId = sid.c_str();
++    legacy.DeploymentId = did.c_str();
++    legacy.ProductName = "enderlink";
++    legacy.ProductVersion = "1.0";
++    legacy.SystemInitializeOptions = &aio1;
++
++    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;  // EOS_UnexpectedError, used only as a "no result yet" seed
++    for (int i = 0; i < 4 && !g_plat; i++) {
++        const char *name = "header + android v1";
++        const EOS_InitializeOptions *use = &io;
++        switch (i) {
++        case 1:
++            io.SystemInitializeOptions = &aio2;
++            name = "header + android v2";
++            break;
++        case 2:
++            io.SystemInitializeOptions = nullptr;
++            name = "header only";
++            break;
++        case 3:
++            use = (const EOS_InitializeOptions *)&legacy;
++            name = "legacy + android v1";
++            break;
++        default:
++            io.SystemInitializeOptions = &aio1;
++            break;
++        }
++        LogFile("EOS: variant %d (%s) io api=%d name=%p ver=%p sys=%p", i, name, (int)use->ApiVersion,
++                (const void *)use->ProductName, (const void *)use->ProductVersion,
++                (const void *)use->SystemInitializeOptions);
++        if (sigsetjmp(g_guard, 1) == 0) {
++            g_guardArmed = 1;
++            r = EOS_Initialize(use);
++            g_guardArmed = 0;
++        } else {
++            Log("EOS_Initialize (%s) crashed", name);
++            continue;
++        }
++        Log("EOS_Initialize (%s) -> %s", name, EOS_EResult_ToString(r));
++        if (r != EOS_Success && r != EOS_AlreadyConfigured) continue;
++        LogFile("EOS: calling EOS_Platform_Create (%s)", name);
 +        g_plat = EOS_Platform_Create(&po);
-+        Log("EOS_Platform_Create -> %s", g_plat ? "ok" : "null");
++        Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
++        if (!g_plat) break;  // the SDK is configured now; a fresh layout needs a fresh process
 +    }
 +#else
 +    EOS_EResult r = EOS_Initialize(&io);
