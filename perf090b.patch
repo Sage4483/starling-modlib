@@ -19083,1455 +19083,6 @@ index 0000000..1fad84c
 +cp "$SDK/lib/arm64-v8a/libEOSSDK.so" "$OUT/libEOSSDK.so"
 +rm -rf "$OBJ"
 +ls -l "$OUT"
-diff --git a/packaging/android/enderlink/eos-java/.gitignore b/packaging/android/enderlink/eos-java/.gitignore
-new file mode 100644
-index 0000000..ead1d2e
---- /dev/null
-+++ b/packaging/android/enderlink/eos-java/.gitignore
-@@ -0,0 +1,2 @@
-+# The root .gitignore drops *.class; these are the EOS SDK Java half and must reach the APK.
-+!*.class
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/BuildConfig.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/BuildConfig.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..2e93b30f1945741e35062c3421cbb54be7688a3a
-GIT binary patch
-literal 539
-zcma)(OHaZ;6ot>_EutVk@wHW4(3rTxn3QLT6$~H=ZpctZ94xJAi~q}&i3@*#KgxKE
-z23fi}neX14Idji^e!YJHxWI7|A%x?Iq!2}nkeP@Vp;^KnYpvl#nm!?Rschw65yGeW
-zUK|O+iRnx=`K-*bm`YEZIzweiO*)=8deTZWWsS;?{h-E#Xr)@Zs}ty+u*OBt7q;IM
-z)=Y-k9)vBUQEKb${@_+GU+eYipsC+f30dRs9Ub3Q_PCfphH${ng@tqB$GPz1Oh}gQ
-z8b)Q%?cY`t*d)YVX-VNp-l1mby;eJc9iHm=!dGUeTPYJFWoN|ww4rR-oK1()?TVqr
-zm8{{I!s-cE1^io#_>amX<c)s@Pz>ChnQO`#C&cM4g;NMN#5v;p0YC&ftRTsWtTKg=
-zVqU}gg44_!OPpoiTH<Y<<hT)I-Q^p!IRnwNH_+?+%01Sg9cYd<H9tqOj{_#cA!`Un
-E-#o>1EC2ui
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSAuthHandlerActivity.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSAuthHandlerActivity.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..1836be23003f2ef46bd2399704aaca9f7a93a97f
-GIT binary patch
-literal 2492
-zcma)7`%@EF6#lLWY!X+2;44x!Dk?!_TdP$GY7t3=2C#rwt*tJ*YqFB;#@!8KTWf3I
-z&p)95g*p>E?M#2PGyRh~9jD*jJW#-~Fu8kQ=iGC?^PO}4e)jvH0FL381U4X|AgZDb
-z?E+hL$Mjs=)bvV48!-ZV$qw!cv=7^k9h?z}^kwE1!~{0q(wB6t8rUW6ydGEyD2T{m
-zqY4$91eAgm%-Llt6q$&l1Dy)GR3y<YaMW<inpLrlf?l?Kt?Vw?B}=nh-!~VvvFX{7
-zYEZmDOG=ivVnZ_T7Ho%)=~AyB=;exln2-)^Rk01*1!Ar<>RB{LU|V0l>5A)X=c-a!
-zHZz}~At@C*(Ie1B6EEt<qF%5jb%&!TaG)>Kk~3T<u$(}vl(iSHWu=x~Dt2QJfmqQp
-zMQ;cpRfOP_bf=)r2A=H{D6tp&6zo^givt3Co3_354S^ID=k=;%6vsn5a<11fLtvn9
-z?GtMaughiQID|e085R9FEU@nt;1gyBZOrur4&`5cm#}4HI3keF>5QV84%{>?Pm@3;
-z+t35sb<%d|Kmr<GSMY|4qj-~0|1aGFZDXG2GBjJ)^EnLYaTRajgg~6{)_oS(xlSM(
-zcqDKNLkhAghH;uqSsja}3Q1u}H-YZwlsQ(QUGi*3^eo<1Frwm|q(MhhOXIw5&8$(h
-z%2o{L$<)CFa(G9<1r_6%5a?V@5+;r9nAY<2&6hYkE;Zy;Ok#@a{px}rl1ttmUx#xt
-z=`N~x4>Qb+(UMIrkDCI?wbYS%=Tuyhj%*CvynDy;Ms=TAox^1n@8b$ffOWg7mq>~i
-z;xN5%%QAv&=4uQd5X$v)H---ddL@);KLjLgx|W}I+#p@n1EZKWLgUi5nZR}2P@t<=
-zfI*0wpoVoOB&J}79a@J8Yn{pvt`1l#Zpy;eeUlZ;FOE3oj8%4*tU29Zlp!ptu%+9v
-zz^$jML~T(;Num~Sm7GX#43NZeRa9`B_jS|EmGlAu>5=F+Eo~-ri)$V5RRpLCY+}vw
-zf|Y{Svr?i~NoD3^xFZ08=%{Pb<Bq)TSX0&Vg5}NW3nlKb8X9_OUiWOdZfr(_qD_O2
-zy((?jsjpd9vU+e<n9@~h5@BVpy?%)X`1+D%jyrV9F|64jth(JT99D`hsbh!vFR-I^
-zyvkudZab_8ES1gdi<)8Tb+tsAiANy$nz1;kR~l~j%v7C#Jz?BgvVEIyj5y?0SbB)Y
-zo~DLnO>gaMqk5?{TdlBoG0ZcT-%Rz`Fv(c&b%|NG>KRs!RgFPjpW1^miCNn_*oA-y
-z;xgShi%SB9Up72`ql_gREXQT8&hs|Ii)8;3h(DlQd4hNiiO1Odkh>djm*Zw?1GZ3d
-zE4tX;KITfTOW_lI%2iZ0J>I59ah<oxP(0{A`~+M2YuLfxYc-@N2mXTk2nUk`H4HxF
-z=CP?GHJluZrlL=gOGRrqGt`!9dy1neev+d#j74wM@a|CiBTUyYJEWxAQ%Vi<zoIjF
-zHF@nfd~}&w%!g96@EErSlI0ql%l*{vg$J}E5_&LC%Yh#Hy^9{~=4uaTY0mcZzZV%C
-z#2|aqar9w`s|og}863tn48X(@6nSd1SKQ`}WmfomIDs#4GDKpA-cC^8Jxa9mw;i8x
-zRCse3_c?2mSTt~wv(G8Xj!#_=@Fg+Z&qDJRXA!=81z+PEqWLXlwj=T{b}Kmb3=<p`
-zoK=wfhl;=Bp$y;m{KoM^E0q0ICjS!2C4v!egit&e!Yqv$rp#%Y{9{W_Yshs-x#^b*
-ScT%{Eg(u0Uf8sM6@biBve01ml
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSCookies.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSCookies.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..ebe3753cd0e75f775023d88105271583e1cbb52a
-GIT binary patch
-literal 2877
-zcma)8TT|Oc6#mwBP;3M^Kxi&pQv$|7l#-NOOlg3U#;t)A6WY>S*7jlqvgAs#Tl(G~
-zk^X@`ccw!j51l@D`kOjEYst3E#ndy>u6EC!^L^*C$AAC(_D=v0QH>#lu!4w+E9hW|
-z@AE3x3~m;+joiM-y9^x*x~aR14B^Dob_`b$RS;9r36)`xn+4m_3)&ANcc8o4ie(+>
-zVvU=;C~St#qHxou<8m`E7)BFQnRfCisk~c758@25J??ngoSNkwx!J3t5B-GF7A31H
-zmJFjIGL|^4dz%{-vBC`_$MXj%34H+XD7c~GCT=lYYcgH7EJJXUL8;0!8@mhxiJhs;
-z8HrRU1~H^ySj7lN&(d!($<S??n<6jts;F%+Tu%gadj2I~ow$Q{6^yI6E17rK%vN08
-z&@#G10Z?>jwN!QwrQD>71g6L%<XNdN9YpDCR50BV$gFGYX0eyzJu7kFV|X3J;ccfp
-zWDT>aOWfIhTL$aCiuW+b5Osv>g^6MHLc@kkxjK|nS<>QGKavksyf3|_=Dgt5WTb~4
-zsd$Vh3=v2FiIR?zHZ7M^Di-hoIn$}+Jh%2I(sl1OS;z1po+(&Tv5XaliM&<PL|M-l
-zc}X~0$;#=5(1hhUg#&GMBil&7Shh}*(skuRmQ6$L{WrBu1Xip95$MV2rdY3(a>Cx?
-zIfGVuGgh7(+uYXWx4#&1_jEFy$oxOVDaw$|GevZ@UM>v7?EzASw4yjH*O5GEdvYOA
-z0e;=3770yP)}=CC<7J;uG^-a)?pACfJm0>y&sQm3czd&Ax_U{Z&8qI`<g6vrv|R4$
-zmPx)EsRR8{<BfG~$voWJvjr~@sPWV1Uvirg!4-CkqM>sYty|`L#V|-sM?L*}1LXZ&
-zrwo0ynW4OFq*DBJB@&KPOF_oI9_d5l^1M6uWF3C}7H_Gy;E86yq<8xaUdk2tcr*3K
-z?=x&)4&su#CE%pGL1~UEH=h>{1+MQL3F;VGt77NHbE;6Pnr3m{llLj5JLz&A*XHFl
-z;qF-lr>6sj7zB0|6jkg&XSmb6@pZFm9SAK`qev(CF3-D`eMn7>5}^6@Pmr#E$TRSQ
-zZZShR;~DCSm9l@o8o_Jsj5Y7z7S&QvyhUr<P0wWev%!YpYnD}?)m@Q_W0bsN$V;%K
-z;%j^phb4RAIsTRrQPZX=>=lDMj&KxE!@qk0rB+`kpx!myUX-fFa~#G9O^BKo5CN0_
-zQt15=eQ7i@8m}b(0Q-$5A*|9{ZUbF-PH)u{z{hw&Us0sdPfFzBGD%Ch;bSOA=z4=L
-znk0{K?N@XqBgeRYg4-cTt&y76UK&BoKZ+sx3o=6Qv4DkPe1cDDKSPgaQ?9Jh*E&5B
-zg!-b`pjikn@fnR0<0g$+dKAfGizZRoa(sBdlZZ4pH+_OJhF>r?9X`QC2!A2DE|JbA
-zr)S<`1~`I7kY~<;e2a7d^Q89?(SD3^^5Z0)QBz*7K~Iu}e#G$#+Xzcr_?%|)H-|6q
-zWz9WvHDaL}v4L6?<latWZ;jS`ij#GUU!9@YBh`B(YwvhW<`%8UNc>DNB-P2;BRqJ6
-z8_DSik)CHb!P78ij<G2Dg@Yjp2SV}$3Z7D67BGRu1}{?AU^CfZGwHLDyWiqFV(nue
-hjMDryfe3*kN23g4p4Rqp0F#mhh|$XTa8SX`{{Z>z_pSf{
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog$Category.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog$Category.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..4cb8767dd9f1cb9135b74af55795fcbac5366c84
-GIT binary patch
-literal 1335
-zcmb7EZEw<06n-uR3bk{{7<+NkIj4i+)=h_R;2c>nS<;MTOcLS;Q@V<sr8O-q@n0!R
-z+@jI!vp>ps?xo9EG%-NJ$$5FseeSu>;n(kPKLKoFOGbpDV0s<R`e>VNqhkeH$7|V+
-zrCDAO9DdNMwYu)Lmv)S<)%N^PNialJ#1LnYD95m>j{q-md_qN%<5j}H-Q7E=?(bD}
-zp17t$<q5ggsP5~PCXZcLG0tPDFm?rSLq!@B1XyZR^w(8lv-V~rItnI{l`)}W3eyZR
-z)A3x3A(PANN5-+CIfmQTYON#7?3NVF;--u_74x`7#4Zb}Zm&Zmjt!@0)!s1_b3^DI
-z#|VPbP@vxRZMR(-K7lt7{TEc+!6HMvY`b=Miy=GQDn#z)8wtb|8qPuj$pq8{#<`bQ
-zv4R4hhF}sftmpEh&4W(9z(#kxLmI`nZoAfAuhX*p1Eb|or1B3+`H`m1kk&oZa2keh
-z^PXYjs7w0exy#9hHzv(>-`jMdWZiDNMz`lvos`QrNK9qZ31{_k2*@W|9*NXei9xA*
-zJ>Rrmk^V`I1L?1EHYC<v*R_1{m{uU8%&_=>-4nfw#o6AV7n-H5i*3*F^#RDz8VF0O
-z7nYO`q-MFOc_rl^pg_1)@)pVRkJ3l#D>CPp{7fDxo_^yZm!bN3Xkq;(A|k4!*~%Ga
-z&cS$n<VyWIMbtqRHt<m7Nq<zuPuze+UqD_d%$?%)7m*%5?h-EJ5vNXnDg20HO5sWj
-zi4+l~C@?So0BcHpNcCp454qlq^=abGcpqc+zweU3V-&*{X4s<iojRoNN~c&lfh3%J
-zQQ^qKxgQgbBAn&8aK_G%J3)%G9}Fu?g9YvV7_#&rQ&`3{@y^gy2kf8VDdi)0hUaAY
-LVlkBPVteKfiE1Ib
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog$IncludeRedactHolder.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog$IncludeRedactHolder.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..c0463f877bffb147ddf771851f44b4b0cab73aa1
-GIT binary patch
-literal 657
-zcmbVJT}vBL5IvKxjq5hX#P8Os(TCWFZWR$h@j<aPury$b55C>q9pl=Yy=6D?f0aH|
-zeDDYOqr}-nl+c187w+7dGxyBQnfr&^I{-Uaw~<5MLcu{1B|`N|T`O0sxa+q4D-QaE
-z(m@nQ{X;^&xp`)zj0p?2gGo4qMqqj_|B8aH>T&A!j2~%s*`#Us(>-Z-Jkur2wbE7`
-z=t0P*9IBvy5-VSGI3zr`QNfgjs)K3N2-7e1kBrf*VuE$8^nlwJ!qhz9^!~}%pTG=e
-zEzCKX#{yyZ^`<t)8v15*$O)n1kA(^K{}dw>j!npfDKCoo`=IA@@*^9FQ1eWn^qESc
-z%zp|N`j=5k*z?}j)jpwo5a_2B*c~%S0{$v06DCIjf6fFUIITG5<XEdTWvN#m8)Y;h
-zzKBpc**jq&lS*DWIkI?(EQ;rfC9%a%e?h;8@RHma3~b@O+|DQgAFwQ586TfNH--pc
-h-@v-TyFaLB41^bkZ7H@Qu^d*hCe{{oMmQQ+dIUr{np^+?
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog$Level.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog$Level.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..eedcf9e926c1fa5187669108f7af2cdb81a58613
-GIT binary patch
-literal 1466
-zcmb7EYflqV5IvVZc3BoE<sl%V7KFA46$MdSu>}g&Y^dpC%|;WmEo)ueZcQKj75|2o
-zM2JSiXMdD&?(G_CG_khHPS3e#=FZH{^!ty`-vF%PiG)6eXt`ERSnup|#jIM5M7373
-z9V=ng8jZuZiELiiYL$7-I<}mCF!)sj5M&7KW)3nMLtN|CJIUQ;75&0JTPWlUoEcD|
-zaz=WdDeUL=_c%ACVpwoHIsK`YF*rA(BFs6TmKT~a72`rv%oeutdX{T0shH%PN}Tbk
-z>tI^NWz5he^TmwzEUPmtz34r01+%y+VMfI@T&L2@PR+F##-cIp$UHU^j_Fns`O=Y9
-zZYCAXVP3)w6$@CTN-hLhw^gMKj!ma!<zF+bN4vbY9kbC$b`g5BZo8Fa_YFLNh#ylC
-z#}Y#@WxIBBlVPGel;@d?6=ehz>Pk#TzYJBzu#B*baT$}GURQA!8@wkXr3S-tH1;1|
-zq5FS1`nPL`)R1A#cCGzZwPe)~%#uUQ=3f$v_1<`fuvROZPSLE}JfIiV@6w?1vy0|>
-zMbmsX-`G@2ziwAtv)QVX&KHdpY4TEK$7@%r%aJ!V)q6&pNd`r)wd!SSm$rn)x3eHC
-zJQW(eoa<V3@iMK3gvSh#f3F8klvuCyD!r9CT1+`T#g_~qOWPtW?TE0n7sApm2unL4
-zEX_R-n&x9p5d!3Q4;vKkKA{L%{!!YP`h+XznEgPA;Q>8^;!Gj^0+OD74SgLp%;IN=
-zoP%+F-*5U9F{<bL5S!whhLTkL##Q*}3rO*$nNvhRisSC<F5D$N;;ADoG?|dXr_xI#
-z2S2eCE+l;gGkk6Mbi?0<q#J=Yy$2)M#-MIUZG?0~Zevt8LPSmIf7T~s3mGr$doOJH
-z3k40|^qpe)1U>;)`~pY<Bmx2`0^AA;Fet#PBtS@j+p++o0^A98bQ5P-JHZsMywm6i
-vWcodTL2BDHJr^-V|G>kPR0#VR!AmIAvNUP>u#FvIv)Coemz7};x%AXe9276E
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLog.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..05d3cf54d628bbf262497c8c8b765736bb7119e4
-GIT binary patch
-literal 2476
-zcmb7GTX)k&5dPM7BHJhz9Bv8amK%;KF@*x92_(jtqQtR-9a0in64}}~0$EBWIVHW(
-zztO(&)K^N+2|n#<PoMjvdO9oHiJXR$@S@S|&V2jL?9532{QLV~06xZ#5&{f^WviOx
-z8+y5-R=Ja`S|#1!Np3lg_B@%%7qeC+iV!*^bjpwrX6SvUZmLN`H7m({=@~D(44sp@
-zsk?U=g7LA%2%<P5L6*^lZiX8NA26(#WuvC?0@u{C`@k|ZZZmY3+Ljsmvb!hWwJd|H
-z=0p^|I4U6~qYuXzj{eVrK`u3H7geLiJ&Mc1>x7JxIK?1siuL>&!-@Fv*uF<F49GZ*
-z4+yKcZq*E}L6qTmd_RXU&N4(N8%A8a6UBL4kT56?9BRv7(Y1B6B5-E>K#gUJjbTK_
-zC@xZlTStz@eH5F9`}&^8n2ZE2k*~qcio5QGu7q)!VjgkE$Hzw;!7M4`3O-_pIJJ_~
-z<Z~jfDDMEhCR6ELC(t#^uBvqRxAr0Q#K*BwBNOj{yD8%n+#<O0x@xBgE)-YB(osxc
-zQo?PKF{-M*-CIqQ8P$lWk5loqA9QDDLc%m9?%=Yka65v#NK3dUBZK=4mkxFsPOC1j
-zSoRjBliGvfa`ru(=uW5bKs1uVa3%g;uA;LTW@ThCCl0q9hKq+lpfD#yoOv1ZB1oBN
-zuPC{NOd*%b3dn+tqJTU?kcvsUHC016Jd&{}9HjhWrjSi73ERgqmV~X8-{iKTZV9_5
-zGQJRYy-m9|@TW3XghNl$p>+VmNx`F#xtB^WtYjX~ugqpL^DEg*j)75fy3&^ExT@)T
-zZ5yPC6=aC{T;`OVuogR!b}+Hi0u$Sesw!=1)cZYI-Q>AiwZ!cOwPesrENhijV^Otr
-zp*I&p?z&FN9X>>ICunRalr`V{%9sL5V>n%?nXX>tin*yfI<2Kl({fc;r^p!2WmQwN
-zEnRz&RCm^sDRXOK-R7!Bz+FXGEkB=AH=4A%^R`~m>2g|QBj#(f<|v>(ZcGZwGa<A*
-znzN71?Cj6!#4tQrHky+=TC{3*nct`BFDk(s{NtkUs9+S+<aXLn9fuR~zP4yv(>mPh
-z3kg3k#1GLES-!~)h7M2S0u@(?E=$4yR-uwsA}xS2>6%aHq_6q(3i?GukZr%HVoy?q
-zdXfr{q(oTs;iBg{X-SfdWJlsHg1^#B06IN8y~Qw|(YxF*z;hT>JP}lJj8@F1l|?cl
-zz6Rte0Iz%2K<o`7+vxcjQs@_if^{5!O}l>do7kY04g|WU_rlSPZ^9`AC-`;O(NAzc
-zp)+>obwWS|J)+$tfk~opn}|;N2zTQv*t91O34+Oc7&{nh9&wdqfQ-Ut>o`}(@Lrx7
-zA7~gZYGm6U{pJqczrFMVt1Y^Z6WfUQMqXh!_F>1L2rUH@!Om@r7nec_vDK-0S{+wk
-z3pMl#qq~ONxKYQaEz^(|5{{nfZUU}S*uV@WU=}gD`ZILNBgoOkW^oO9`f|+EFn>tT
-z0+#9d6pwuItoo7^Lf~4WEwV7a-YJwNFVS?re_(3q4N`CM*>9L>C^=7g*iaTc<@1KJ
-z>?vQ0!eZWi#k{H>q<^6ys@!2p+z2KA1?>m0g>Og>&_Uu;|1G`UCHdWSKfWjVa=QON
-DU4J-+
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLogger$1.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLogger$1.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..c4243cf2b9dc91f8b47feb64404045701c7a0d2c
-GIT binary patch
-literal 1530
-zcmb7ETTc@~7(GJ^OY5i=Z-7^H6;QEW@vc;CvAW%AOEAP+mhGghEM2p0G3vXCzMJR|
-zFzTZk4Kc<a;Eyt%*@D&hfHXV%^?a8z-(_Zh{QUYIzzN(;q60AlafwcJ2^@5T`LufI
-zxm9Og)zkCAjOVMg3hMRBTsm7UTS3(vcN(f1gpUQf7978+>H<fGhHqP|2tAiTHxdSt
-z5^Ep@23L-)s?a<tFlv?`c@1~A;5;-LWd6?8Y~^aUay9?Swc~a^!CKcztVc>9MhAhB
-zRVA%^)g!SHn*@v?tavrYC)3by-oO@t{s+#2llGljHEjpwraPPSlwZk)VG!z_dnNkx
-z&XPOd&)bvPlAW=%VVlHuZ7_;c*^-r+*1DY%yR<H~r28F^!~pgf*sJGd3Jk5>IMY%K
-zig}Lw=ZqrvXh8cV2K97~ude42L4tV>OB}#K7IrIBvh((Yz=8kicPjy1Xpd$&ERl{_
-zuH?%%qV^2nsKha?i&@19?Q=rnWaPsRUM`liT6ap~wAM-Lrtkk@I4f~Z8#;5DNj-r9
-zT#&dJX|knKv1DM3jc*ULIP*Zc4T0|SuJ6^n#>HsnQv&hvprQoUTV74s&G{J>PC7F_
-zH9c0~I{uUsdKxb&*OnWOJI8aogp=i<8M-RR3ns9xbzXVM59^IdnytBhQ1@!pf@;hL
-z6$94=_N_c^GO*-)t){|p->KJC-GD8yXXQv1*uL4F(GXI*c}*|zL(!4y)kguK<b|b%
-z-pJrG<v2kTG5!O-E<$|&miz?cqkh(Y!G?J8E#lWBxRtQ84f_eZ+HeP<5y3_5j!5=>
-z1fQWVIJ8VcI6}BgLU@F5nS}5-VT&Y+9VP5u+Je?IgsDHg&uiRr|G>Hu*o3Xvj9%=;
-ze#$`}vXhjftn><{jcMGWyo*`PQTlj<CzMa|49_WF;3ZyBzQ!B8qkNCgSfq?G8qi-4
-z;2yHbaj~adIj%F<a?7As;qTYf->_}9wIO<ucp@UYiacc;*Z8)$`f2Gv0mZRCj)}ii
-MH&1y1H^%yY0lc<r_y7O^
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLogger.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSLogger.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..738e1c37420411deb504698f0ffa79001af6ab0f
-GIT binary patch
-literal 3279
-zcmbtWZBr9h6n<_3Y!X(b5wN0Fz$hWSMC-d)F+#v-Ae0~!ZPg7~VI}O+%>vT*YG18w
-zZR?lzd+SU;QKq8P&h!WLCv`ft&)o#Hk{QV~Gk5Q~XYYCLIp?0|Z2tV`w?6<J!nXl<
-z;8jqeq7qdCHP^LyEt=EJ$!IEbU7v6Ss!kfF;hYlihFeGd@WHPjprRV8z}^XKCaTXG
-z6O-DEo{!F086&4hbt|9GPDkUZbkdrf)NKJ@kLKu;mc1y@k$k>QXmxv+ADgj7L5+$R
-z<aupn*a|4A(fDvOHZDQ7s;HF+UV0^is8_KKFACJhaye_E;HhCw_G!6XMw^%x5EuPu
-zzzzjFRlI~<0^tpuoz&;`oIqt?Y$TQxh-@TQ*QP5#pBhy(p_x81Z35lljaw(5TwB_)
-z8Aq4Ass@Bq?3KP(#)pSf!&1|tA}lq^SZsJOG1xD45fyE&t~Ze$a`V-I4i%kJ=S`;E
-zJ^NK0aQ85!XHx07v^%J>g1ASeZv0B|g$(3~4CJUlZbKogUH1Qq_o9O10^6QV#F;rG
-zm(}e6j=?KkJE`IooD!(**Bz#L_3T2{1Y+fR+`2yT@}$!$VmL$UXtT4rnPt(3*Kb^J
-zTlBTdhh72CiAD+4r=lNc$sosC^|3a*-jqZ+hw}=ODh4np(DM9ZB{4$>1P+GM3x+c>
-zHK5IgXcSswbEv@PP=U>%0-Hm{3in(}1Xuw>Dqh7ftI4vnhN-di*(4G^j4*Z@q<hZ?
-zFp4n+uc;WvMfMlX%-WWbjm|knF6!2~SfINl@>3#XJaZJUt9U~~2}7=~sJQB`vT~JC
-zG2yP}<w{p^&0Xm-J5wqQnVKWz1-x1z0XC5#9~fd4-Huy%A54MG1vz0ly3P1~m=)Mm
-z(52>eJEtxB!2TDcs<?i#mA$pN^@2HVS__0z$hIpZv3_asY$bPbdyi%29nEw`wcMO8
-zu)oY|9TlkPv9h$>k~B<xaBe1}+ap>gM-5$^&~l@iZOC;|S>a3>d0x*3n8|XI9;O|3
-zPu5Zqpt4VMWLeaexZqa0qYUWzyf(@6cMQ*&jxnPr%y}bk(1n<3T8`!z3|U}zvRF7b
-zqS~518Z#G1rfgly^5n|6ZCgyWGN#!kJ0PWABR|U<pfsx687t3Iswpk5t%9rVp4YSH
-zNTpli3hw;pYq(0jK-!wKC-gpk=Xm>TpSVtWTkM1h)70&roR-h)c?I7HG(Vq+Y^*+h
-zg#j-aHHUc!EO6yP8a47WOF1Y%R-CJaUv^eX3>Y`~T%`OJEv0=^<RL_)?E#cX+cGx&
-zhybVHPf#lEqr&?Db-!?v7jN+yL<OH)`K*N>b!bFA-lnF$0EBn&E?0zf9T0eratpkV
-z>4isuPazou=N^v7e6^~RGnt9^@d1IPZ?U3p{>U=6w>`ve>4V4hLH_jsb};yzPo3>w
-zJKK*B-DKS4t}24w;w<n{N$5SLpqmKYTn6;VC876~f^H#nxD4n|N<z1mg6<%6XBp5<
-zC866(K_4Xap)#O9EeRbh1$~^*C(3~StR(cyrJ%bBeR{*t9@cDgq4-1-i?4!Jb1(8M
-zl(zOqIQ#={Q?C0Sw|>X5@rO7e-#kLs3c7<me6(|{AU?Q^MB55doj=nWB%-W5K;dZP
-zI9wdvoD&@KeL9%#c!UdM_YrobOO$rG(q&4uuB1^4xKeiP2^WuG6YYD+#yDF+AF?=$
-zY2unlvK<VN<|z_t2sbf|&w17zjNv<6ax)TPd<T%Bex9*1(lz$n!)@$xy}sx2$m4Q&
-z3#$G`R>2p3{{AAZo+ej7{xzbB<n2wSP=<VT8IzF}TrXw<?bJ!VOlu>@9*%t+t-<M~
-z;LK9cS_;0o6wEJCRp>MgJOsE*wp?ZIGA!*ZJ-)^|oN^;j3&#{2o$NCTD#ITB=)sp<
-cdf4B-=G;KQ&A5x|)7vTE#cj^#s7H<OUu;#x3IG5A
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlay$BrowserStatus.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlay$BrowserStatus.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..db7e60f7f54a107c85871bd736d9f875c0d19aa4
-GIT binary patch
-literal 1452
-zcmbVMU2hUW6g|V&F1T2v^aHF~+uA~_#VT#BV1-h&HKZi0k`N!7g|4`DS<Eif_^*^E
-zw$W(%?2j_u88Fc3g8>q5?wLDh?wq-YpTEBT0Fc6t1Q$c9-fAZG_eQ;;HFYQ1Y}E`?
-zPwFklIeM2Yl+@CRZkyW2g&n)~!O?BCt+hLj9}FG^UicUSJB8=_2ZzN{ZkJ)BI0{{w
-z^T`VQoKG$s><TsxUQwWkLpc3mp<FJNIeb;Y7>9lNVo5FRa_E|ZFo&dkIj8RRu!w>Q
-zOcJ(G$rWD}REEvhqcs@7G@=qF6~u6z!CN<5md+4~CyK|~iIy}qtC1|#j`eyw9l#CT
-zlyFPIEN)Y;gMxz9X;L>Qn%U7yZy46&L%Z{)<~ZpgKyBNG)kqJYzzGEZyn+SXAptUm
-zWwf^$CWoo|JNFY68QuViGcUt0Ly<8iBg}z&3RaQi%7|thhOKyFL~W>xKO~-f>xg6-
-zD;k!5&}r6m`=wSh33>64_7bB#1w**ls%vINvkgw(Kfz<s{PMMd+<h5nRNHS2x}sk-
-z8WxSOO?B>gqC&HlshfQP_l7odnKPqxx1A<OsI87&*PoG*NQ;4oR(Wd-%D!dkws>yc
-zk&tCr{6Et$1TVQTyGAd0gS_m^M!6ROisT^?$u=UAPedeh0HGK+1nuxr-F+l!{~Bd;
-z6!|C6#rPLYU10hXWegAK*C*B@R6mP{{rVJK0u6-O@;PQMz<9muQhkaLrB{V@Y>0Il
-zS*qeEuE9-TKw4gzIm6s%u{?a-V7r7(-Z~zMnypZPPj0`FG(3cY=KDKX)!l_#t$MnU
-z)T*~j&rtPs5mc*E7a{fU8_9T#tv*q^Pqg=qc*2YBGc29LEt0rLB$7xHUXcVuvg{K{
-zP$VmoNJ8hhdx~*>p`Ly*(fkC0q<aigSfYQD6r#u>LJIUQl}3i@U3h|Rirk+JPm#+;
-Fe*^SzMqU5_
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlay.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlay.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..90b01f40aa1b530d4e2ca454ffc5e10c1d78ce7b
-GIT binary patch
-literal 3356
-zcmc&$TUQfT6#fnbhTy0Oh>2S8LT#Yc)T+J3QZa%}8VMzcioG~VPGMv+V`nCaee2(7
-z-}>z8buDz&wffRN^$)bap#PwK?CN)hA>;y!P#-!EGiUaky}!M`z0aQg+dn`34B#Tl
-zz34!vhKP<XbPM#|H&%_LW!Ou}eDS_4`2yXSP22P*1UeIA3sLkSs-aiMKIj5xN=_vy
-zADE>jqawXz#VMMWOiIV|$}7pKd?CLoUCVeRu>Y1>UXuO|!#0+rD{v{-o@RquO2Ywx
-zM0=VUhPEGlDy~BUU5RXVY@rte7}RiB#}JMPTxicygAW4z1?gWiy$6hoE8n!2Jb{%&
-zn*n9YsWx}slEqb1K5T+YjV-Du;yRAv7@fJkjWhT6;LO<bd82%JLB}vg1hkxElyA=E
-z1is#b1G%k=EBG$iOx<l2Z6j$jcRP?6l)_0Jr*K-Jcgik@Yzv&*gYRKUy{O|1UQ%{e
-z4XbMSGFuS1vKKq8@og0An2vG0ED+1stImqd@^E@3*L>io4a+JTr4@ckv?^z_i%S12
-z&S^;McopXb#&;oX)|H=1SK1}Xaz4VcnzD_eCCk%}J0sWpoKdw)%Rv)h0iMMLo!#RS
-zck&EuzcZ2uoESi-KqT#yrNF_QY0H^vr6}EbWt{b!b4rG_V7R7w4}}qb*`yQg5||Q*
-z=IvVXb@QkbS>V`Q)%MMbBzLA~()^@tJHFwYj!o+$Im0fyj#*wy8Z~)x(tb3*>`J3d
-zqsQ|0)S4_+na>*U(_}#zVBmylWnSSPrQT*C)D-8WSGCwpV^rHg?{MC}>N*cS=@#f^
-z)k`n44U?mkLfR#JVWS;wFpyH-q}$itvE#6`Gq&d&ERIZBKxD~yh@{>RHuWfhi8lS+
-z0a0MIId`*$%U_Hy-G(F%Z=1xKs%5EiVh*n|`sZwM0-q}i|DQI+0~d7E{#JZ8+_dAY
-znCiR^Y|}HDw5_`3Z=6A}U-4JSQ>L;Oos*wcrRN73oOG9}6>0n4Mh~X$W`_y3X1qeR
-z#Lhq{vB;0bj29kyfu74HE1VE|3r^K7$!QJ&tctDw|2ajTfS$2!>835i^Q5PtC~)z=
-zlr^V`hBC)_4kaBNX9VJEEaB<^*PLf~e}ivHJ_Vm$<4+*I=b{5|@~%Du{dkLaePaXO
-zMv8W#xQurwnFx2i8_2F;vPE_k=@!{FOf||7<-9SC&cK;jXmpLZKR|ni{da~>Ji)<u
-zWF7sFDXsUc5_ookddkb|c#luD%5bH^?MD{xBU0}ra+L2=3W|*zyhk}F%y7Hn;ToYM
-zeD>8tuOs#yW%a;c1i(W9NM8-OF9cSksHu^pgb2gPhrz88p@;HVJwiMZ?}~TFwRIfd
-zB41emzQhrH6`)Np9n`C##cE;3FpCcYzhjs~As{b?dCE346bV`j35V3j&1;j2Q@BZ3
-zMa4W-)Q*NM3^5BQnqB+`hw$yLnOI;>8Z!~)Opp%I?h#ER+F(5`Ly>s*I!2rEe&Iy*
-zYk)T%1U*=zWUxlbAZ`VCv=|amSE)=nXNC~@b{MBl<nfV{hr8C1Xh!^<hvttuL>;$D
-zuDbL9Tb&XecZjG8OUEMaG6{`{95F(~<19RNMV{gnRnemEto_-f#R($Ry1;$G5k2}8
-zuQfaP7m4^gaB%aOen=P4V5|op1qWIs_cV>FYu_^r+<Ai6e}tw?)_XF-Egw_XflqLc
-O&t85tSh}Sv@qYogkvNb5
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayBackground.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayBackground.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..8993ae704714a739e043bde7c9903b79882e0f0d
-GIT binary patch
-literal 1676
-zcmb7E-%}e^6#i}k*%Frkp#lZ8AXt)s-CC)?Qd?UrHJX-=bmBNZU9xwQYm?o~?k1EM
-z|0iEkM`s+Ld~p1m9KV}vHV}9*ne5Fyd+zzZ^PO|<-~ayh2Y`LN$RdTbg((};$OtS*
-z&kcO-Iz6pUof;nknfuz)(F1|?LUr`I?t78)BIm%YucLCYmc=#9SjgIV3%0=0$g>g1
-zPE*%Iy0-j4U`hs!69KDG;ip*1B8NE(^EMWc7r0aR+m7n!dPBBV=(PP4-BOP7!_a-@
-zJUKc(>Zzb5&mPPAt482=Jy#$fs%X3)p%f~`nuY5EJ0l{e+HI)FISd%ND$o3Gv^`v2
-zNSZ<mO9ERX=Oq27MCn{`%wiEMMy?wI)6Bx8zJ_%R@7Q=3H_xShF$i;(t~->pJXSJs
-zDktJ5rpw?1p>x=@@gBAWa!u{3aq<G`f}xYc`!;SFhphH`vZY-aDPu0!D55mf?8tlR
-zck9in4p~XX%G|nw)b@l|jK62&1Kbvvp`w(JoglDQC|=HB__Ayix?|%*+$E(zwf&wN
-z3bAwrW{k0K<DO}WS=P6vL(NXm(V4*h_{d}zUdA6N$bjs-1K(8wb5-rB=iT;+3SP>S
-z7A^UzUze?#47AzD#;K^OLxH>1|J#pcmU%$yH6^)`5SnDlsp`bKtt3tt>uw^sDvSc3
-zNzWcfZ24!h6Z6Z3P5<<K;j_nnH>j&ajtg<Gnv~l=$)04HzUz9CZmWvdGorTCBhT|A
-z8EM~R!kY;hnV6m9Zl@EdFr;)5SxvK}x<*P<LS6u**sVuqw(W|?PC97GFjO3<Zv|FI
-z19f@&=zekjo)doLo=7p-fP|fBNo=yQQ@qW9DUcmL=JONoentjqu6w23HxQ)-{4<|7
-z-(O+%F}qj#9g9DtQg5)_$7-pM4gR)&p??aW^0~^>VB~4c;cZ?{TO9ixT*oeVpYhGc
-zFg89%nLDE3KE5Eb`S$=18Aaero*Hubey|5tN}`V)BJKW#oLT<F8W+dlrU$rrW<fu5
-zzrZGoWvmbI>_P0681K=*Uo6weiy#KM7lT-(`D=ZAG|t6b^1w}Iv~ez$6~_{IoP^kq
-zLu5+nD<W)>)%LjvnK(ik2aKP>S9roTM>>c6J^c|P#Mh|Mw#w`l@eQh&p?+(F^%+kb
-HWoG^ZI&Yjf
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayBrowser.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayBrowser.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..aeb50796ca7edfb228cf592dcf77fb3feaa20b87
-GIT binary patch
-literal 18191
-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
-aH{NJCM}4@cR4u{pgJ}OqeXI^q>3;*aJm_`+
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayClosedButton$SafeArea.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayClosedButton$SafeArea.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..56921ab580ef14c8af028cb39bf142334103ea84
-GIT binary patch
-literal 3062
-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
-C1rtR8
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayClosedButton.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayClosedButton.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..3851d9359c512abb0e4e914442f974410dd0946c
-GIT binary patch
-literal 6687
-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
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayId.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayId.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..2156909f46009910244f9a54530b37a898725822
-GIT binary patch
-literal 1469
-zcma)5U31e$6g_L%k?qP3aY&%Vf$(k1Ap#1tjrmL<V2?>=Fk}b}4;y=NMC4T}$$|cl
-zK6LtCc*#RM1A(DahNnLCH!%!%WyMiCec(a6_pbKdbMDd6zn|ZK0B`~IEE3RkBn_l6
-z#IWxf-{h9VWye}teI{A~!_Z}0+QC%@tyEslAdQTUtbuP}FqB$u*Ag3ctHZm(x4Q1C
-z?FdV_zTaNAZY?#JHihT#pKEP~Y)$$Bmo1?ZR#%Pk28LCa%$(;w_k~w$D>fqr3K(Tb
-zcSJDnaNlPbEtMO)#KOaB7GoIKalpVqe9MsEecy0phe6-uPERa7Rn_%)xq4026DaDK
-zG;kP47)HYCUSK=X*aVtf<Ng}Mc<FHryDv($T+?xs;lM6vGw^KLnd{k3TX<PaK}+KV
-zY4*4_tFluDPNPI(@{J84Nr5w^Sl51WHO_KRzi?R7Kn2tEi30b5^zDum?fxZ(vAq*U
-z?b4Vb0#kFdX`Cg=pC}&Z4Sa_SByQmD6z|_7?x6M(LyBszJ)yl+ua}oek$JZ*7=|0R
-z6pOv?s_^dfRfkRr4Y$ReW$xK3j}DW;noTmAjj#1cmE;jW^|(V-V{v(QM1Mq6xC(7o
-z_UILH3)VQ9HP;MyYyB?Yh)AT>N9@xk`_>pH?)79~cSTKZ+P+O}Z%F9|Jg{9!u#*ig
-z+n#H;Us!x_ZY{cUvFA9%Z~TE=m+o^pFzk+q*{0j`T4I6hPi~4ke@2nTIkJ0#{y4I?
-z`g156QQoIL1riwF)A|EtE6^wdhRwHN=8-qh&7*IS`;(3m_>tBElC)0HT0{nu$diF*
-z>4XeN>oBUgOuLE{3=1O#q)~hYS0k8Tsb1Z$nw6JGCATX7Aa8DCUxl9Ek<zv*ACbOm
-zzJ@+c&o94Wl;Rx4Ig0h<D<rioD%WC^jzPz9`WH_Ssgp5E)d8g{uHiZnm?X+Kh-LzF
-z)FX$Ko@bvhr6YZvJ}~BSGh(?AiUSl=e<QJ?DLU`4zqyiBWK{GHhZK#zGDB1am?3n3
-z@?r$dl;`P|68K@L1Tga#rdHnKSmF3KPWC&ODJq=lr_?@7ElRg>?vMYVoQ<K(L@2lD
-nj^eODdj_{LJ(xlxY?>mDcsS~R@&EhJ#`+f{!!X<lS=7D&ulg^U
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayJavascriptInterface.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayJavascriptInterface.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..9b251e32b38775e1e39163156a7c03dd6a02f461
-GIT binary patch
-literal 2177
-zcma)7?NZxD6g`U_WIGC^E+HYLwM!GQ4Mt5vT8z_#k3wSC!7Zjv@^dY1j6jw=vP|I#
-z`ZS$sGp*BUXZiqrs7~(M0-5q*|BzO@t9#DbbMNl{``=&x09eAC7)B6M5LR&wqYO9q
-z`61UVZr8PPZC~gf!{`&!Hod0|p;WpWMFdd=F%{RLGURlpp^2uc*Lg#<w1!hNEujgg
-z)iMsW&2puDC|rvl7YVebyJpiX*q(6Ta$PV){mFvCkSPrZR50>UjA2~CO%)#@&M-S%
-zAj6GUrcoE(OK$VJa2XyCNqHtLAHxK0DVS7o8+RBU4aa^4gJJr)@V3Q~7ud4FEvv@$
-z1L+0XT#Vu_rWM>%@d-X<m>ED*a_S7@Cw@wcZEi8l4O$|_kr#OdNru}&<}03S+V%Ce
-zX&J(eA%T#5eXim@9#B2-W>eTCG@B{~F}-TZr~8J^z~m#CV^~j8Q4}lduFS>a6*jCS
-z7m^p*vyzlj(o#z1e+qhZS16E?3o<gxa4%K7T&nz0Q}G2JGDJM52h1>$Iv+v>@d!%_
-z9;^5YUo$)yoT+a0U9SrFn4X%`qOEYN-^r78R3peS6s2RAZ==Psy?G?`wkHC&w%WGt
-znT{<z3<_%{89|<5jC`$>w|gYg&Aa$U#Zx?^#O?@#%N;*^k(_gh?e2v&73<iblD<L*
-z!)j_!C7#r-kuRPnN|P0v4B@5a=2184156IU(p3uEa18Qzyky#9yWOY>cbC^J8i|)2
-zom*AznzHW?hP^$r#gHFTaNzps$wnqm1j9iB7+8^EYNu^`W<ylXmPxE@w(WRaW{XJg
-zm$+@Xj%jE=iQ0kbX#q?>`m_&Gun#W)Nt}QjY5WviTeFXM_gujZQa72p&|`*Jzt~t%
-zCeo_?(|f_MPX<-)Uw-&PnDsrXnpnkYySmt-8-Px%tE*O`;UV26BXkQfI?3rap|3D~
-zU&9u?pHpv(X61Y=^BycS{|A)cs5gQa^d3Wq-ghWs3i7ZlP;avLH;VX<dKA}1CEMj$
-zP5(<wK@l=C{SG%e_;~dlrv66a&3k;7`5j6JGx6CDQi%@cJ6P=C%fv7Ab3bJU3g$6~
-z#XickPpM!ACA=iUZHgMDwoL8!{`U{m(g}ziU&_z4)G&?Z&TClqHN;owBl{<wP}9>x
-zvZc^Owu9BcjY)z6`I00dX=)cp#xe<!t|Ytb&7HcEL!~Q`h_Q<wY4&olRmxG%w=79#
-egcgc_`ztj)N8}1Y>yb2SZ`!B19P(8+`t=9QW<C}G
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayLoadingBar.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayLoadingBar.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..76b76749b3dc1a9186439a518691b9e5da25fcf1
-GIT binary patch
-literal 3619
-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
-H$;k1)wN7pv
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayQueuedEvaluateJavascript.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayQueuedEvaluateJavascript.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..ffce8cf5beb061436d910396fc5418e31598e724
-GIT binary patch
-literal 590
-zcmbtROG^S#6#lM`nl`DKT2|6Bokc^?u8<%M5=qi9aCc|C*tL1sJcNE$3kh2E1Nu?X
-zxl_=hMT@v_9^XCB@4SD!z5zHvvw#%RIcPdE$TF1Ye929Rdoy!j&4nE?WY450qYgv5
-z)gI@uhI|eM9qZ5;I=1hcVj=ArcSUHrz9k)D3O@{|4`z2T8Z1TN@TZ$t#A4cAawq1I
-z=uwN%4&;K0=ZE4k7GZQXWnev3y{MyvGJ|g2aW4voB8(jhWE1sS(XoXp%{21kz!nUZ
-z{?EXpD3IRllwrHooBYPxV+QTQpHfz-FFkP`yOs!Ux#c8ve49IC9!TYXgIaViLx%JI
-z|F)!w3SaYH5<3ise-m@0w!$%OoT4+OQC4)5RaV?2nrI+RywKfhB<tk46qzAiGhV=q
-zgB5Z{bA=6~p{=m_Odlz1ldLB}RcMr$C$C6o6+83*gHS4f26jm+OEqSRrCO&GOEuRB
-J-6JoB{ZBL0g@6D6
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebChromeClient$1.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebChromeClient$1.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..4482bbb29cf081d4dd2fea06f1f34e535e6793d9
-GIT binary patch
-literal 4150
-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
-Tg>LoF!`pO3h^D`dzaaEKc~P?+
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebChromeClient$2.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebChromeClient$2.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..c4baed3a0e5ccc89af35a59a43fd691d2711fdc0
-GIT binary patch
-literal 1009
-zcmbW0TTc@~6vzM5mTp@YsfcnDL|wUwtRl#R#)zem#$HIv<$<T^?xY=<?vUMWiJ!=4
-zH8I8*K7b#}cy?`4ACxGYojLP6nUnLMIcL8A_<8|g9qTzHkTj4oF@!Y3GWT3xOV>UZ
-z%~KiL1?>e|iHZmU-V#>dmPJn}hIEgst_T?H#iir&zem2vB7>}foQZ2N88#i=vBjBm
-zTD&6yyQ7;@30vqOa8K=Gtx@X<U-5TGqFHGBx+4lo3NN(Q7&ffNxeT3lg`Zjd{MIk!
-z)}_i5$E7SC{JMz|<Qayxi*F8g8CL%15Yf$znz)HE21EO<^f=u~a&f6-;5Nh53GZ=R
-zaj#`pb))OFccf5m(f73<rJgV`8Kq9{m-Zr_HgPBBa&0%_Srd07HjcLH)lxO~-7|4N
-zmRqdXYjpz_Lw=B@);tkT$dGyIDCx=YRV?O^Ayv?>U>GS&PgJ{|rttT9Q;}!1tR1cn
-zxi2H`JBJ$~cTVX-`<!d&uJ4E)Dhb2vU#qbi385rK&rv#%UaKO)wssBJRHZA`m%%J~
-zp70Bb2Z0C-P`zg^Z8D1Zy+QMH)MgK;%~^gTYP4uYo`;wxyFhe-B&~phFJKqna-U#)
-zjQ-)zxRI*8N9t{i<Ag&4oFYsQaE8zr;2dEl#t-zMvKYfSZefCC%#&Tf8aBv2#}>B9
-z7O{s0*(4T8MmiR=i6vSmXe`s1M()U<9hE;!6!s|Ix`M}KQ&^?>35`(-Pv9w@y`H4=
-I(wEQt1gFpU3IG5A
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebChromeClient.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebChromeClient.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..63114bc68d849d7bb05870a4fecaa18616f3f1b0
-GIT binary patch
-literal 6976
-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
-T|BS!l?=^M!2mSe1Ro(vpRv?ys
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebView.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebView.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..363ba694aca7de8370dfe589696a07cd3c7606b4
-GIT binary patch
-literal 3586
-zcma)8`F9i775<(qF_IW!qQo{k0!*-l$#hB66cGp*E4a0RVq!4vl94pXgQXdDG%_}A
-zmZnX*(Ci6?r0L$Ki}OQzK=dT%^z^6poc>EWC#T<?kz`pU;2)%S=f3yu^4;zI@6(U|
-z1>g~UkVFJM8lpO4Sf|i$Iz`X5i^gRuKX3cSIV(SHTbC8q9kLzUKdi8AXrgtd;5xqL
-z_{ONLi+*-^I)OM68j?EJLsvLZa4UvYwF@P)V%3a_o43oBVY#(hao!j^HFavi^2+8?
-zTS=nH7%wVhCf0U&yqHbmKJ;qXsN;U56b3%WJ_WsG`Dd(}TlWf9O<~v2@EyK*w6lGL
-zk{?8$hJGCb*rc$%Tk@*Y3ing~al2NfPm`AK*##=u*`cKF+ht?*fouX>uvNo09ow-(
-zVQWjpXPi~gik4He{UrsJ6RguZcF8U6c*qyt9vy?&tI*q2G-dg|?UZQB;Wa|acq}mJ
-zUH56}J`8CX){((}g+ptL&u0sx$@vquf6QH^D;Gra0UZwqu7vFK!ux`bFA8sc$UA2j
-z{W;-(S!e2s+aZ5Oc#rD%s_^uXcfztubAA$E!$A#M9f$C^!lo9u;+`?-`nKzgEii=@
-zq72=6g`T0|T=WP_LvB8y<EUJdy_qDT9o2ChW6T4)cFy+aY^MvNP_;sAD3=?iS5M-E
-zhH)KV$2Syq-vh4+x5S{eDu5N`Ic8a5-@SsydnL=uYM5l|Uosa=qii}QV~Y9bl#bQy
-za?$dVn7}D1@za5e)AD^r#}v-8vdwDMa#(Q(h9*|7pUPjd3M}ak)+&kFIHsB0Y1cXH
-z)(dk1iX-V3E+G&H)1v3R=$YvfAIiFmc)2+%H@_t<=fd6W_>RH`Q9b6E`Lb0Mt#Lf9
-z!$e*o(dGx9Ux<UA_R8_mvR#;$8{vhEI!bb3eaB85HiJ2mJ|B8AFZM7b+lF#?v&RYU
-z%p6R|QKh_*bh9`^A)byJm~e654M9+NkS$^b`6e_;Ea0++MIB4HqOkYg*~2WLx@pT>
-z;xF&kEQP+#khU;q^dtCzj%V;J%cV1b%<Pr!-d!WvVS@L(!j^Q^@-DhwB>=Ds_y}Im
-z@gu=e?>r?MU)1rE<R5!j&G+0TiPBGX{0u*5lvrV>O)sd#tsM<Buwk0T8g4Slf6+0c
-z+PhDBZoQhsRlK6(RlKH<^sI`zV98CM@A65woK@_#XX=h`SFCYo!LHfNgrkn*`lfUR
-zcFP^D*|2DsZN71`UM@@0WEFBNa=Rzty=t~q<;B2`=%`y{uzDwK$2wWB<Sp;4s8C2v
-zxCOI3ZF;tRH<?j39-3#YQAcyQ(q1jFa*?^Wx#gPCZMec<Hz<Uj)0^#R6*}8nB37g0
-zIsy=tr8suFx}(C;p|u+=!R->j4E(&XJY}Dq^DMJS&5CVYvEOW%^3B5hq*-m^7PG=m
-zzolil5#&$D6yW9F{CKmqw|e=m_VJD^n5tK+oc%RM%;&Axf?2LJUR&BdMRM$Dfv*ha
-zm0b=d_Rf}|Rfvt6<uawQfir8Tf|p5-k0fU89q*%urAN?2k<BL;i>O}kU5_t-ILiy@
-z!A5y@k&4I*01B^@UdQzft|@sbG{0kblV{%ISAlB}*Ug#zx1lm4x1eSAH?X0B2X12X
-zE$sY|n-RRt{}iJ9ALbCra60bCCXC=3Iq6UUeu?Y+qA1+JJ5(x^m=nRfq!SUcekJ={
-z-@~t)`j2oG+o|;yc1M><hT5cKfD=82#{w<=;jy+Bt;@yV1UEUIDPA1=C#@34W-~Xj
-z`@e|wEDLcH550p}ba_wsG4l4i$hPQ^W#q5Dhkb+L$CtRjwMB=lugJa@eIL;tF}5dw
-zrk`el(_X^~BsjPpz$E%`x&xlsw&An*E#n~Y%;I;XBKSS&1fq%cpJ4O}=B_kmvgw7|
-zMg=1JI%Dz}4cO_V4(G4FG{(;(E1$W{;NIIf_Gt7U$bF27ncFzYO|5}%rk-lxTwk<-
-z3#o6D$~5p@p$j2x2|Y)8uz^dd3W>c!xUx%Kq#O8N1NFY>4GhTL8`#Ljx`BkG%lDT%
-zAds8@o<=Xn?hfSf5Q+rkA_ry(S4cmD3SNUlNU8xWkA!};VY!Y!;E(jZmjginitu+O
-z0H}wuJp73n7Y(3_Lw$;Ckw}={DW3c@@4Y_@Rl{HKS6ZQD0`Xt+;B_J>U?0B|o999l
-zx)BL|4&Chy-Hm5%<A<Hz?qI0FC=K8_?7{P_glA#k1w2m8$M9m{p&sgOdMH7TL4Cq)
-zC3CQ8-Zae@^9HEl$5i%{|KL7Z{*9|#UY6<$Q!K2$tHj`CR@E!$Cz?`yp_YLTE%aB4
-T<!{`K;O{{XSPjxLSS<es%;&FE
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebViewClient.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebViewClient.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..01a617129ff438a51e77c57d5ea2874aea9c8d4c
-GIT binary patch
-literal 6020
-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
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebViewClientDelegate.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebViewClientDelegate.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..eb6c53a1f84b38921f165b135375785c9d6fe25c
-GIT binary patch
-literal 256
-zcmaiv!A=4(07R#NtU@Fv{(=X%*o!xgARd>v37)&%$y)5Tq^%f#&4VA{M;W_;yO)_{
-zGReI8`ThC^@PKK7fxuGxPV!)Mt2##6`Px`Y`WTxx`B+xvk-@6Z7uGw&kCioaX-&&k
-zB^DS7-0am+Nvm8d%X&|p1g^c?s+Lt!A+Zq{&KEm@*(u!^XX0xg-+K2<*D!2@*NpMW
-sI|@uH{~k0q8AIUiAA<XSd@PVR@+V-Jfi5sc4_2K0viID$$~wU056Zwr`~Uy|
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebviewDisplaySettings.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWebviewDisplaySettings.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..9b15cfbbd16fe321eed508b3d333321da9dbabf5
-GIT binary patch
-literal 1704
-zcmbtUdruoj5dW=lV`DD_92)YXg_IQI0GFg~`Y_O99>uK#ZJa=$&pY4NY&hRp_i(AI
-zeu*j{q?LjrwNgGnKU9>NJ2$n0NdBl!n)&T-c4y{xX7-<Fe?0~8J{mcsFpxo7;tiY;
-z7<p)ROv5qVrm<~3RE<#J%%XO6xGXSGoZT5j7K0h&B=V2~iw&=3sJ3o2&6Wy`mS<^4
-z8OjR+`_Ne5u5Wjg@0h>rDyyT_&ucnp)2gn*P`k~5T<=$1TOA3ADmxyQIExX1v(}~=
-ztU6wxDp44EF4_0lUXVD)_Va9CGyOy5D!XDf4x7Fgxi)WkQ{p^t$ywE4M+e$+6w?<Z
-zE;4=5T6az2){h!a6zGnsy6q^u<Js}9%Mw?3SH{}ZVZ}S*lW$49jY;AX>H+1l!TeQ;
-zcl!7}=B`P+%UnL$yQ}T+fcc`tEb}tqH<fN4glxDjF~<R=bw5yb^Cz|9D>H)yf${(9
-zP!D~&txBXFTlqQ6V<3y00>#%|@2|<_F7c7~B-Q!@x^T1IR<12DU#z_xp*(wn>IE&c
-zix1hwM*>%h)zdd-@rgiTZt|r9#yKpqgC%yb|0)NcQk4=1Co8;^#frcXnO{_ws8#Yw
-z)M=Ha9qZH(>@%(^tv`>~y^6-kRXMpYIJu2iC0FY^xJQn*1cv7(`^rt+SJc4&a!IL)
-zyc?7KWsbw%<FNNR?CR-Z`Sy1u9$-%(8+u7U2#gg^9w`f?SE-vRT1~rZD{5KFzsDU<
-zWvO`$)7de7&FdbS4i7X9;&Sc(3^GN%d^d7K-J*HwBvZHIx?X68+H=YMM9p+<-_!Py
-zVZPvvEzjMG9EVQl>R#kG)CN5s0@q&G*bCgbn4<Yf(HoWr4ICsP`e}^BnqG-m(^C*@
-zn*CVQbjO+|I@UD7v8JhwHBD)(X(&mj$Rj<9B=>3cd%Ok~OHUw51INge(#IHLG0I|$
-z#W))-mGZ}!U@^sFn#BwoN`J;)zae=m&Nz=WMlpyB7^YX|9Ht3f#{|{;Di$yUgPw;Q
-zxJln_`o5)elCq&3@EyJ<Ex0KtFV632FTY2BV}9=mjKYmBZj~M*)5Yz=#|a+lqFh)`
-z@F?TY5<JGZlHhU1YYD!@cq73RU2GP<Oz;%rI|-g<yq(|~#$PA6L}y2S>!RMp&L5Ot
-b3jE)En?SkmUmo@T<%gd2N74c&$rP;TkzJK3
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWidgetManager.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSOverlayWidgetManager.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..537e31b011bb2b6abe5e5c6a838b2594e31b74e8
-GIT binary patch
-literal 11446
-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
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSPreferences.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSPreferences.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..9fbfbfa09572527a856c71545b7c2b3bd9fcbece
-GIT binary patch
-literal 1874
-zcma)7ZC4sc6n+K}bX`q~MypAi_>vaTxJjC(X|YKWF`-bfVo2l*XV{(MCd({mSv>JS
-z^+Wr`#P*#2fc~hS+yPXYCC7YVhMBqZ+~>}{_t}5{`|BS75Aae$2;mqaI>r!XxcZ78
-zal_%VX_OnUgy}OxH*IPAj~T*=WL3jBCSuTZOhRW^Hr<vX+P2x`EzvPrZo_tjA>2;K
-zdTr#&mCAO3;o4K-XWDJYHo0%RGV4lTydmK0iDZ#W%X4kZFx95?jlp3$hG~ZR3o;eo
-zvt@IuYde<kG)y6^;WNZzn9(tdYh?QoB!=mx@OQcSnm0v>STf9#-w%<~3Ugk^=UAYK
-zdAlv7#c(GPGz{Jyuu6~PIzyyR(JQbobbP6Zjr(q&ydr!{#}bx_0&%Jwa!**hp7>38
-zLYkt(@Mwg;eDIM1H;Mf!ZpZMIj<1nmNL`Ya|2dtd^aKzYZjZ=Lz>H!}Q5Ezvy-_|A
-zp2LrGk~bV-?YLfv@?7LyX&z2u9d}~b&|%;%!_tS@3LrCR^hR5*>j*9x=0?0sEm>2r
-z_jP=O2lVp7vZ<=pKZW;dj%-~oJ&A|-E`~=szQ+#?iA!k>E)u(T_k!J%k?aD+9SCxm
-z#-@%RRR@ky@j1r~E9Gi#ub4Tg=SrEaVs5*>Q{JnWaxeGm#mw_k_F27<J79<h3zT7s
-zx~SuG=~ubarGk%SU5lnGMO%tex785dzRHlg?V8-Fa?e)l!Dhriw5b-?i=SRZX@*#@
-zgH>BE1mZqxYHIntuJrAe$jc+UW0TK}l&;^C1#)@w?B*MTpYIzPdAxt<32u>>d8*Y>
-z<<%3X8pC9JxSdwc@XqBWkO75R`50y-QA<`S)s1{-;FN)pm#C^V*P}kW+`(Cj38vz9
-zJyYzELNd%y%M5klhSDPjJujv3vJUTblpI9+RZ5bvN-7O7EaEYq(EJmvLP#P)|4FxL
-z%+QWOGoyJd^%m^Up2-%C>KLR*SsL}e0k)B&m8Rr^fYjv@!o9Ow?+`1b{>Ie7TU<$<
-z;OYtH;)^t#;70faH~%2p5EQQZbO3Q8F>{U`!42%-DeXU_pYoiic>+J9Fz~ZE@H71m
-zD}_`%89BvT7{8O%FzOPaE)St<DB_m@Y6;~5YK>48n?*uB#XW}NT0FUUif_Ysv33ed
-z^Tm58#=u=-b&r_e#{%hxdYidE0(S8$ttLpW_fVk-h9e1KpUy&fjw;O>ojxQ9dJ&y?
-E4^v6uw*UYD
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$1.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$1.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..fc6151efa63b9276d0ac134a2b4bdb9c8c69ff01
-GIT binary patch
-literal 1957
-zcmb7FYje{^6g_Jj<Ty$JgHvcpaUp=6CK0rhM@`cZC$u4s2{D9{Z?e1u6?r!!$qB!u
-z|AH{%&h$h3u`~TmoepO$=fSj$9nGxvdUf~SbMDK3|NHwN0B+$~4k@H9WNe(kNr5}A
-zYK7Wwy>XhM-i>7Fc%3NL?bvNbPPHdKrPz?+j_=8;R!VxYua&^b`@ZtyIe~PkyfK0-
-zMl9rPjKUVU?CG{6w|#HRZOh1M>!u$_N9rhQy>^x!HyVp80%zKX_N##}RV*-D8xBvR
-zU&-MUoU(A*#u?-VrjK)(40heH-Psn%lpd8gM{o`W3*$CE#reS$YI=**mvkg>y*7X@
-zb+=?#$>KACO9|;BqgqT@6cZT5mo9_U%Hbj=EPP?(5{d#>hcYc-J$FOpD`F~?YQMNU
-zt`oRw%W1?R4=W}?=WyA^6+>;5sFzhNL*)ipTot(TQA|<C^JEmg>;wkabsHrEDosKr
-z^iwvz!n8n6$=wFkdUfHJhRvZH1Wng_T`3QFq3@z%ifz`0gBt?*BSmxo!8xYEEWQ@F
-za3lzQOGi?2%f`2c`iZ45)L|BP1SbCH!eP9!xc6bQ*;}TCiY-6#k~Wep!=z&4KED63
-z9ZYtP(+-J##ljB)lLIP-y*GK2HDA>&DR8RhD_QTfn=)iY20Y2vwC4sJZs?oe{liTB
-z%4elt8&v5%;}wC6S|!o>@9>Z<fwhAgaTp83)v4<CwpNtt92u1%6WAXE<qh&tyvK;|
-z-~5PScD>i1HCfYlvh|DuKx_((HDVUys=M8%Jh|RcvEP=<YR8X!hGNYP>4I(ZKq(!&
-zW(qPS6Z;O|IPSr@Q`f5A2?9o<pjCf(E*?od=gXiF7*e^0?u4Fv$iZORwl_FuO?NYK
-zOUes$#O_{|@hi=s+RGfyVKs20NJc1Pj+5RzX)exs2+UJ*xC?VK^&7-n3Mo9`+k6HU
-z7WlRk1yr%fUjj>bNUeFwf6`cn`@-})SbMNWx)__A_!XmjIGexF#piqYGC$eHHGUIa
-zl;2@y4>NzkHs5b{@y%PKaGMIobGqkwmVX(buMGXz^mH0O;yfOazzU{N!wszBF6y|4
-zC)8i>A)HE3^bryd@BGw5y?|v}Npan#jTQQ+(Yl4yKb(9;ngYgB)T~q3e?P_=<$0dG
-z;LQ~Gf`NILFa>#X&2W8p7_4!|6WCz$KBuFf3Hb%b>t+wycw*oHTA>duP536*>u7M#
-P@GkI_D@WIJ-1)o*LAVha
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$2.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$2.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..1748faee037688d69bf856530d3e28f88d65cf4a
-GIT binary patch
-literal 2459
-zcmb7F-BTM?6#reIY!Vhq1EnpsHkOozT3Ji29}TwBke1l+A)%<PUpJduvSo8Ov%8`4
-zuk_U!nbC(TIvDE=<AV>5<AV?WJ&xyYJ^@QGGn>16?m546&hMOi?jQd=-v#gn9!1cF
-zZVf#;j-i)f@G;-uhRx-gv6z1>OrN25+LD%klc75?u^L7QVGR)-eb5=EOs8asvSqIE
-zlJJa@lecVP2*>jZ>qdGpH&gM8b6gf|;m(-8wPE?24B@P^X31IZbB1WP<uK>FmRw6l
-zFo5G426dc3bWcPz1qRLX(xtM3qL3a$FpQHLMs%D~8C>WPQf~Gh!$69gMbV5yL7dSs
-zs{BRgxEJge_H4hT<D7!;OL1umJJ<{3JYpJN(QyG|4DrsM<JTCj#&b_B-z?7ava*Ob
-z>5JFsi`VFj2QG3x_XR`O!%UcByr^Rwmneu*`(`40nB$fvF*||F8eY|L1+OuTAI*&T
-zcHDv`xgGGGQDhl9UdL4;>#p$kk;O2anE0=%4&$0m9e16fKjoClw(x5OU^tmLs6Vl)
-z{Jf>(ZN>WVvhWUg3gZTn8m4u;3u@0!g(o72xwPYDq%YhcolA!@NBv7SYr;*2@E*h1
-zeOU}zxeznCCvL<la$P!4WXx9W9P?DABDjr|hFKkHmFUI87;eHd980^d<7&8jv?iL;
-zkfF0j!MKi9FnGCa%#_QvWpdwgWV~_GveqMEZko18aof&wbKPU;NjU}Tr{h^miiJuk
-zFWeQLw@DJsIwrSQxofHKy0FJDT4Xfdi6%Nz@u?)k2}d@Zr(8jN6d0}~vU>upkAY-U
-z>UhTOiW(8giB*OWZ_bI4rb>`u!;mIYKG0_vYHGAVh{ENH^sSP}$PLT0D4Qkj(s-hx
-z&q(P|nTRCH>RiM4OM^G%#)2akDz?2h89Ie-kj$AEB%>m4OP;#5Qc}tHlcl*%C%sPS
-zV2hw7Uh$Mln_13x%4H=x+fvK%4N8QXi>3~NsbMhG+MN}i?>d{xCX#b1t|{)&09I|j
-zn4_Xhs^Lo2PD|5vJQ}X^!Y?|ctY@SYZp!AKCp--#Ikl%qt!`o%ZItw2KOu%Ybbm0+
-z(Pa{%hwc#idY|45TA7ku{t4`Rdg;PF`d8b)SIE-8UQ@t47U+v%5lf_{jBnA?tz`QR
-zzYYvzwavPrGW`I{0T@FLD+F?%jKeChReDhhAL64r_I3L1QnLNn-vrnrwao+A3Q<!j
-zDMW^kn|Qlqpzv0<q3xjmDSE3Is^auhgsV8ag`3-Wc^mN^BqqNlH5$Qn|Fn+Q-^Z(%
-ztYWH)H@7gbg}!aP6TP*A85Lr8z}qC<x4<)m@g4E@1ETm5r?G=+{7fU~IgOiNs0h2H
-z`zulKTU#nC%~V$EG(8}s5PJ2#vA!-XpsFpght0%ZNYw9b=&Xs}D8fFXKIx42=l{X`
-zv~!dE72qAMN%|X2(kSd_o#Xxc=<#;r^Pt3EfYaJTHyV(qXOzl%o>mNo=mgb%b1)%#
-G!~X(Q1~lma
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$3.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$3.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..4d0aabba30d953204fd136b2271f9b00152d7e2d
-GIT binary patch
-literal 747
-zcma)4O>fgc5Ph4tapJnvEro{iRaz5VAz>l7fw&YGMNJ%3qjKn>+SsdP(~Y;Xo$`}7
-z15$+$>JQ*YA;wMxoS>3tXWn=|-p=fgpWiM3JcnnYhPnyE#sV4)omfwOaVp~xpNia{
-z>Y-G^7dp?A6ThcNGK~se2!_TPS2K|_Joa{udRNPO(Lxg~6PArd*bMH!(t<%0z20}9
-zF+6pn53-2IeSTVIxWDPSb9(Nap8Gew+EKSfH@jwI84kl@H#~lOFnDtiL=l5`RlenL
-zR&89z8iT2`M5bIZ)V-aqiJJ@?6Mn{h#nX`=>Sz{^_oPrskYze6o40M;Dw`YOAPh|0
-zW^n!_42BaC7Yxmpv687QUR8AuDSB5YG~eZ(Ohq`G4n_8k4;6V<dphRokY}>Qm(C?x
-zM|?t)xx`kaXIU)vXlr!q`3#?wU8!P_#!BZh9rZ;q)`^J@!`A;-z+iXNRAjq~=efw8
-zO<LjxJs#$?%Qco3dG6pY>3f7GsFMYFU%@WETVG&)F2AL7tQdojF!n3BPH>@upJ-Gq
-ztYIBD(8e}8r0cj(6&h8Yb8M1bBY8k#!+38}M87;JZmasY4VScmhjcz7u_{hvIL%*@
-CsI=Pv
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$LocalWebViewClient.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK$LocalWebViewClient.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..52d8af61995140b18b1cd11f47f126337f162b0b
-GIT binary patch
-literal 1478
-zcma)6+fvg|6kVq+q=axQ7rDt@Xt5Ab5V2gu0*X|ap;Bj@amF+`Q;wtwCMoEr=r{PH
-z4|sX-1N<h(ai6v@fH;tcbKRG$wbwqs{`~j}U<Mf#A%qn~G}NG$Vb*kuIzJF*!6<TH
-zFS>bQbDg`sZ|&=A+u7{u=19gh4f_Sp=LA1W+k!g*L+yfaM6kpVjwf;|qB3S3L$Bdj
-zo+~W<i0Ai3pr7-qM?EwJ4H_EJ#4z};?GE?dl4tTA{<g$@nWn&lUC(A{jVCfE_6`s9
-zT~DM`v>>LSRYM!v8JaHKGeiS78+gJgFtm~X8{^Q>ZNn+(mD5xdH^@z**NsxJw`{r=
-zUsTbBZUsFWdU2DX`JxwvHC-n#gyS>x#Lq-c?-^cJ{<&lFRN`eF`Z1tjP{R<08HTQA
-znnAPOf^e#=F?60{KF?=L!7YZC6TpX57+qFJ#TeoW5*o&Fo1x>x;Ji0OgU^GU@C6lH
-z1n(Il@eNtUeoSbXgiZ&N4~F)$@T#Oq!!b;2xFhw`=<%X^$X9Gz=J(~*jD}fxrC3x#
-z&z0fRL@Y6#5f0xf74zJCZsct`iIt_5Gdv;p)x$`zCy3g)%+-WlBFz-B=I^;B+uA<l
-zo+m6$`pLM4RhGe0{C|vIa(+RLR8oQ>xh8Dhi9(03;YeLlk|K_s5lfX#szo+1%>8G^
-zK^1-?ejVV`sYH$;^lpk_^m_ITYPQ^5>(t>4^_AwHl=3FsZ8#41(zfCIoVc&l<y`YB
-z*kl;FMoFeIKu=7RUK=1xD|%+YaF2F6&5Y)n@vl%m(;|d98s#<c3ioN$Dh8Ox1KKg9
-zut1}9{z%plnv==zP#KQVyfqQ)I7a6Obbmpga*WZ5Z%ESe7*pl(Zuk?~hs!zopwRj?
-zR2XPQ9^Ej}2MZ(M)GCE??(s_eYHrGeMGTk!Cy6C2Q+|~?`5{&)<|B$01^bP01zpVq
-w3F+#8&eI&CTM3d~4zi<SaGIzFt5_?$t&?L2kMV@&7_CCok{guvDedX|3lh6+k^lez
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/EOSSDK.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..b749950236788069d14f7e98e480a2c2e108a0a0
-GIT binary patch
-literal 16751
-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
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/LaunchUrlResult.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/LaunchUrlResult.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..c34f51f759f6799aeb333789e13c51ddab986b11
-GIT binary patch
-literal 1677
-zcmb7EU31e`5IxuWv?CJZgg{aQZJ^Y4N*vnI(mI3~MFF*now00#rw<;*QG-C1JO1GB
-z^bho*HEm(qX@}?js1AE?RAN(JtOu=j@7Z(rp1rGo{{7=`09!cJkYHHv^twg=hoE!f
-zb^SrH+dB$Ezv%Y{gX3pK#~VeRCyjns^9Q4Fm;{4tK!M7jxee2_T$kadGXq75bLa+=
-zoMX<eG|P^?*KX7t9-lK{@c3%Ya;r|$YM0Hr-L&hiw)NPw4(oQc!eR3U7C0>XcDYim
-zxA&`!%HA~aynze{E}0FtUOi~n%lD@NO9n1*!1=?P^{8Asm|neT;F4H<U{$P|ZBDPQ
-z8u$QN65=|Yp<$5_8{f^OL<(1MRYTUmhxmv=>4d$=r($z?=c)JHD~4WlQmh_5^*h5-
-z3fFL5!^Z}0;1g2d3}8j0E*0_I3rBwSdxqP&iEK0U27}T>z#aC3=%h5c11At&$r~tO
-zok492G6rVzZEqUbK#{`RK@<#k7?vk@hzad{Q-_kG=6uHCpEF#1A4<TIIt(2PIx;#g
-z=(xnQN(Q!Zmy0R(9x!a?^0UcF75<kio4sRFa={5AzcT6``Te?g6jG%8o}%(IHH{(T
-z^g3SH^!fqkjEUulriZVcH6~Vu8r$T(VUTipo91WuB%tFdvBpU^IElRBs80YnNBYoo
-zY<I#~YD%HNy$M#{t?ijA-YGGp+}^0)@%L%8>4Lp8)f>F#-A(GkHTo|kcUSm;17vAP
-zg{7esmZnZv8Y*FFc7&xVq09`wK0tbv&jtA^<?rAw@!lhEjVymsW32p+%dc_eXYv?!
-z>8*-2iSRd2j`3Sah-fOq3a_yC8jRx;Q~3K7F-}o1u}2<*h5eYJNS5!Z6n;hSr+1PU
-zaF(p#fjB^d-(1>)m-`SBWU@wKJ^K=$7B2sW+%IoA=4q85Sj8gduq3#aDU+9T%EiAP
-zk{l9jk@ZbF#cz0Ank~42TWRetu$DB2<hJB7{Zw1Zn7Y+c$2jM<v@z0dOCMv=ZKWx+
-z?EYUf9pA!<X@8{7@#oo}M4H)@q?fq$0+R5yWLbEc@NO%L@KVD2LRE!#PIzBxn()%X
-zyQAyETNK_`X*GR{U4DhHUtoo6a@xc-==3dPo{GqlG6iV3L$Q5oYaJ;ZlNO0sjRRB&
-Hn?Usqo3dN~
-
-literal 0
-HcmV?d00001
-
-diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/LoginState.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/LoginState.class
-new file mode 100644
-index 0000000000000000000000000000000000000000..afdd43458596314ab8eefcf7d07e580565fc3354
-GIT binary patch
-literal 1221
-zcma)5ZEw<G6g>|GTDs05d(q*hbIuKhuA2^D23fXXHA^Zi>m(t5Fr};5Sy}^Sze`!-
-z7L8_~{ZYpIl<F}00Z6#H=f0ii<nZI?m+t^Ju_YqLux$Bl)&AgEEwgQR)wbVsTwAsM
-zZujWDs{1X+GXgWPQ(%ZINFYhETB~XdIeoOz5}%b6r1<REUiHoXLG8tXW*8hFQ=o7>
-zRjIw)*R@0K8Aq=unBb^X*{xPIeE?onkijH_xK!WOUugzI{`II7WK3g5#H502xXzHU
-zT;H=9rgC}x*gP>+*YsLyt$A!)K}kjyH$==Sn8!`xa@nAHy*AxHG2NbBd&^MF4NX^E
-zv)e5V0Y=bqyjE%W0$&jBUr=xxiww!K<2k`L!_4riXmT%KmynQ2j|B-S35tXXp5+y+
-zqQHd+nRFQnxzVMdqrb=E75|7-n9v>1uJ+nZyK`tZT|&zLVUr(KYle*OTc%q#I}TqL
-z?TmY5FkZXVGkPaEDtPD6Gg5}r^30&up*|s(uag1FmK!OwH8jX|ERV`(yTl+Hey?NM
-z&&k{Ty?<=I#>woglc-txPb79`xx)d9<km2fJHtqR1kzb<LEcIAdnnM{eaaRo@{im{
-z`ZK03F#VA-hBf+4hBblu=b=XZn}~&|oMEfyn7shw{jtCL*9lPuUD&{buuhhtE`D(X
-z0(}8-wJ>*vTc5)6@VU!z5f3?a`or@R#k9=L6A>vQPAD)hegkU=eF#P)-iK&35`EIF
-zk?dpK`1dUm9-$bmu%Z>Eue2d^M>xaMDTFY&8xIpPOqLU2B8SOJGEBzLkvm12vmb~x
-cL&Aa<j#JDM>lKK^TOi&8_K)#|>M=b11%llH)c^nh
-
-literal 0
-HcmV?d00001
-
 diff --git a/packaging/android/enderlink/include/eos_IOS_auth.h b/packaging/android/enderlink/include/eos_IOS_auth.h
 new file mode 100644
 index 0000000..2de9050
@@ -49240,10 +47791,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..0aca73a
+index 0000000..baa665b
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,665 @@
+@@ -0,0 +1,689 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -49394,6 +47945,32 @@ index 0000000..0aca73a
 +    Log("EOS android: JNI_OnLoad -> %d", (int)version);
 +}
 +
++// A JNI call that throws leaves a pending exception; without its text the log only ever says "threw".
++static std::string DescribePendingException(JNIEnv *env) {
++    if (!env || !env->ExceptionCheck()) return "";
++    jthrowable ex = env->ExceptionOccurred();
++    env->ExceptionClear();
++    if (!ex) return "";
++    std::string out = "?";
++    jclass cls = env->GetObjectClass(ex);
++    if (cls) {
++        jmethodID toText = env->GetMethodID(cls, "toString", "()Ljava/lang/String;");
++        if (toText) {
++            auto text = (jstring)env->CallObjectMethod(ex, toText);
++            if (text) {
++                const char *chars = env->GetStringUTFChars(text, nullptr);
++                if (chars) {
++                    out = chars;
++                    env->ReleaseStringUTFChars(text, chars);
++                }
++            }
++        }
++        if (env->ExceptionCheck()) env->ExceptionClear();
++    }
++    env->DeleteLocalRef(ex);
++    return out;
++}
++
 +// The Android SDK keeps half of itself in Java (com.epicgames.mobile.eossdk.EOSSDK): EOS_Initialize reaches that class
 +// through a class loader and answers EOS_UnexpectedError (0x7FFFFFFF) when the lookup fails - the code every build up
 +// to #200 logged. Probe both ways the SDK can find it (FindClass on this thread, then ClassLoader.loadClass) and the one
@@ -49407,8 +47984,7 @@ index 0000000..0aca73a
 +    jclass direct = env->FindClass("com/epicgames/mobile/eossdk/EOSSDK");
 +    LogFile("EOS java: FindClass(EOSSDK) -> %p", (void *)direct);
 +    if (env->ExceptionCheck()) {
-+        env->ExceptionClear();
-+        LogFile("EOS java: FindClass threw");
++        LogFile("EOS java: FindClass threw: %s", DescribePendingException(env).c_str());
 +    }
 +    jclass loaderClass = env->FindClass("java/lang/ClassLoader");
 +    if (!loaderClass) {
@@ -49426,8 +48002,7 @@ index 0000000..0aca73a
 +    jstring name = env->NewStringUTF("com.epicgames.mobile.eossdk.EOSSDK");
 +    jobject found = (load && name) ? env->CallObjectMethod(loader, load, name) : nullptr;
 +    if (env->ExceptionCheck()) {
-+        env->ExceptionClear();
-+        LogFile("EOS java: loadClass threw");
++        LogFile("EOS java: loadClass threw: %s", DescribePendingException(env).c_str());
 +    }
 +    LogFile("EOS java: system loader loadClass -> %p", (void *)found);
 +    if (!found) return;
@@ -49455,15 +48030,13 @@ index 0000000..0aca73a
 +    jmethodID getAct = env->GetStaticMethodID(cls, "GetActivity", "()Landroid/app/Activity;");
 +    jobject act = getAct ? env->CallStaticObjectMethod(cls, getAct) : nullptr;
 +    if (env->ExceptionCheck()) {
-+        env->ExceptionClear();
-+        LogFile("EOS java state: GetActivity threw");
++        LogFile("EOS java state: GetActivity threw: %s", DescribePendingException(env).c_str());
 +    }
 +    LogFile("EOS java state: GetActivity -> %p", (void *)act);
 +    jmethodID getCtx = env->GetStaticMethodID(cls, "GetApplicationContext", "()Landroid/content/Context;");
 +    jobject ctx = getCtx ? env->CallStaticObjectMethod(cls, getCtx) : nullptr;
 +    if (env->ExceptionCheck()) {
-+        env->ExceptionClear();
-+        LogFile("EOS java state: GetApplicationContext threw");
++        LogFile("EOS java state: GetApplicationContext threw: %s", DescribePendingException(env).c_str());
 +    }
 +    LogFile("EOS java state: GetApplicationContext -> %p", (void *)ctx);
 +    jobject from = act ? act : ctx;
@@ -49498,22 +48071,22 @@ index 0000000..0aca73a
 +    auto base = (uintptr_t)info.dli_fbase;
 +    auto cryptoGate = (bool (*)())(base + 0x907ea0);
 +    auto lazyGate = (bool (*)())(base + 0x907f38);
-+    bool crypto = false, lazy = false;
++    int crypto = -1, lazy = -1;  // -1: the call crashed, so it says nothing either way
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
-+        crypto = cryptoGate();
++        crypto = cryptoGate() ? 1 : 0;
 +        g_guardArmed = 0;
 +    } else {
 +        Log("EOS gates: PlatformCrypto check crashed");
 +    }
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
-+        lazy = lazyGate();
++        lazy = lazyGate() ? 1 : 0;
 +        g_guardArmed = 0;
 +    } else {
 +        Log("EOS gates: lazy init crashed");
 +    }
-+    LogFile("EOS gates: PlatformCrypto=%d lazyInit=%d", (int)crypto, (int)lazy);
++    LogFile("EOS gates: PlatformCrypto=%d lazyInit=%d (-1 = crashed)", crypto, lazy);
 +}
 +
 +// The EOS SDK resolves its Java half through the class loader of the thread that calls EOS_Initialize. A pthread the
@@ -49528,12 +48101,13 @@ index 0000000..0aca73a
 +
 +extern "C" JNIEXPORT void JNICALL Java_io_github_juanluci_starling_EnderLinkBoot_boot(JNIEnv *env, jclass,
 +                                                                                     jstring report) {
-+    // The Java half's own account of loading the SDK and calling EOSSDK.init(Activity): without it every failure
-+    // there is invisible, because the SDK turns it into one error code.
++    // The Java half's own account of loading the SDK and calling EOSSDK.init(Activity). Read it now and write it after
++    // the park: this thread starts before el_start, so the log file has no path yet.
++    std::string javaReport;
 +    if (report && env) {
 +        const char *r = env->GetStringUTFChars(report, nullptr);
 +        if (r) {
-+            LogFile("bridge: java boot report: %s", r);
++            javaReport = r;
 +            env->ReleaseStringUTFChars(report, r);
 +        }
 +    }
@@ -49547,6 +48121,7 @@ index 0000000..0aca73a
 +        g_bootCv.wait(lk, [] { return g_bootGo; });
 +    }
 +    LogFile("bridge: pump runs on the Java boot thread");
++    if (!javaReport.empty()) LogFile("bridge: java boot report: %s", javaReport.c_str());
 +    PumpThread();
 +}
 +#endif
@@ -50601,17 +49176,186 @@ index 0000000..9af6ef5
 +        sendto(g_announceSock, pkt.data(), (int)pkt.size(), 0, (sockaddr *)&dst, sizeof dst);
 +    }
 +}
+diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
+new file mode 100644
+index 0000000..b13c31b
+--- /dev/null
++++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
+@@ -0,0 +1,165 @@
++package com.epicgames.mobile.eossdk;
++
++import android.app.Activity;
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.os.Build;
++import android.os.Bundle;
++
++/**
++ * The Java half libEOSSDK.so expects to find, written to match the 1.20.1 binary in this package.
++ *
++ * <p>Epic's Android build is not self-contained: during EOS_Initialize the library resolves this class and a fixed
++ * list of static methods on it (setUserAgent, PrewarmURL, getDeviceOrientation, GetOSVersion,
++ * GetSalesMarketIdentifier, LaunchURL, Keychain_ReadValue, Keychain_WriteValue, verifyPlatformsOptions,
++ * GetMetaDataInt, GetMetaDataString - the names are in the library's own error strings, next to LoadClass).
++ * The AAR is not shipped, and the 1.17 one from the web has neither GetMetaDataInt nor GetMetaDataString and pulls in
++ * androidx (customtabs, security-crypto) that this APK does not carry, so its EOSSDK class fails to initialize and
++ * Initialize answers EOS_UnexpectedError. These methods are the same list, implemented with the platform API only:
++ * the overlay and the browser-based login are unused here (EOS_PF_DISABLE_OVERLAY, and the tunnel logs in through
++ * Connect directly), so the URL and keychain entry points answer harmlessly.
++ */
++public final class EOSSDK {
++    private static Activity mActivity;
++    private static Context mContext;
++    private static String eosUserAgent = "";
++    private static SharedPreferences mSharedPreferences;
++
++    private EOSSDK() {
++    }
++
++    /** Stores the Activity the library keeps: GetActivity()/GetApplicationContext() read these fields. */
++    public static void init(Activity activity) {
++        mActivity = activity;
++        mContext = activity != null ? activity.getApplicationContext() : null;
++    }
++
++    public static Activity GetActivity() {
++        return mActivity;
++    }
++
++    public static Context GetApplicationContext() {
++        return mContext;
++    }
++
++    public static void setUserAgent(String userAgent) {
++        eosUserAgent = userAgent == null ? "" : userAgent;
++    }
++
++    /** Unused: the overlay is disabled for this build, so nothing opens a custom tab. */
++    public static long PrewarmURL(String url) {
++        return 0L;
++    }
++
++    /** Unused for the same reason. */
++    public static long LaunchURL(String url) {
++        return 0L;
++    }
++
++    public static int getDeviceOrientation() {
++        Context context = mContext;
++        if (context == null) {
++            return 0;
++        }
++        return context.getResources().getConfiguration().orientation;
++    }
++
++    public static String GetOSVersion() {
++        return Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE;
++    }
++
++    public static String GetSalesMarketIdentifier() {
++        return "";
++    }
++
++    /** The library's keychain (cached login data): plain preferences are enough for a session we own. */
++    public static String Keychain_ReadValue(String key) {
++        try {
++            SharedPreferences preferences = keychain();
++            return preferences == null ? null : preferences.getString(key, null);
++        } catch (Throwable t) {
++            return null;
++        }
++    }
++
++    public static boolean Keychain_WriteValue(String key, String value) {
++        try {
++            SharedPreferences preferences = keychain();
++            if (preferences == null) {
++                return false;
++            }
++            SharedPreferences.Editor editor = preferences.edit();
++            if (value == null) {
++                editor.remove(key);
++            } else {
++                editor.putString(key, value);
++            }
++            return editor.commit();
++        } catch (Throwable t) {
++            return false;
++        }
++    }
++
++    /** The library asks this before accepting the product/sandbox/deployment ids; nothing to reject here. */
++    public static boolean verifyPlatformsOptions(String options) {
++        return true;
++    }
++
++    public static int GetMetaDataInt(String name) {
++        Bundle data = metaData();
++        if (data == null) {
++            return 0;
++        }
++        try {
++            return data.getInt(name, 0);
++        } catch (Throwable t) {
++            return 0;
++        }
++    }
++
++    public static String GetMetaDataString(String name) {
++        Bundle data = metaData();
++        if (data == null) {
++            return null;
++        }
++        try {
++            return data.getString(name);
++        } catch (Throwable t) {
++            return null;
++        }
++    }
++
++    private static SharedPreferences keychain() {
++        if (mSharedPreferences != null) {
++            return mSharedPreferences;
++        }
++        Context context = mContext;
++        if (context == null && mActivity != null) {
++            context = mActivity.getApplicationContext();
++        }
++        if (context == null) {
++            return null;
++        }
++        mSharedPreferences = context.getSharedPreferences("eos_keychain", Context.MODE_PRIVATE);
++        return mSharedPreferences;
++    }
++
++    private static Bundle metaData() {
++        Context context = mContext;
++        if (context == null && mActivity != null) {
++            context = mActivity.getApplicationContext();
++        }
++        if (context == null) {
++            return null;
++        }
++        try {
++            ApplicationInfo info = context.getPackageManager().getApplicationInfo(context.getPackageName(),
++                    PackageManager.GET_META_DATA);
++            return info == null ? null : info.metaData;
++        } catch (Throwable t) {
++            return null;
++        }
++    }
++}
 diff --git a/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java b/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java
 new file mode 100644
-index 0000000..d00a5d7
+index 0000000..8ccaf15
 --- /dev/null
 +++ b/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,66 @@
 +package io.github.juanluci.starling;
 +
 +import android.app.Activity;
-+
-+import java.lang.reflect.Method;
 +
 +/**
 + * Owns the thread EnderLink's bridge runs on, and sets up the EOS SDK's Java half before it starts.
@@ -50649,9 +49393,7 @@ index 0000000..d00a5d7
 +                }
 +
 +                try {
-+                    Class<?> sdk = Class.forName("com.epicgames.mobile.eossdk.EOSSDK");
-+                    Method init = sdk.getMethod("init", Activity.class);
-+                    init.invoke(null, activity);
++                    com.epicgames.mobile.eossdk.EOSSDK.init(activity);
 +                    report.append("EOSSDK.init ok; ");
 +                } catch (Throwable t) {
 +                    report.append("EOSSDK.init threw ").append(t);
