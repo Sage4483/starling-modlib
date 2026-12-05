@@ -50528,15 +50528,25 @@ index 0000000..8599b6a
 +    private static native void boot();
 +}
 diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
-index 07d9d0e..c084267 100644
+index 07d9d0e..8b30f05 100644
 --- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
 +++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
-@@ -205,6 +205,8 @@ public class StarlingActivity extends NativeActivity {
+@@ -205,6 +205,18 @@ public class StarlingActivity extends NativeActivity {
          // Before super.onCreate starts the game's thread, which reads it first thing.
          onStorage(sharedFolder(this));
          super.onCreate(savedInstanceState);
 +        // Park EnderLink's pump on a thread this app's class loader can answer for (EnderLinkBoot).
 +        EnderLinkBoot.start();
++        // EOS's Android half keeps the Activity in a static field and reaches its own classes (and the overlay)
++        // through that Activity's class loader. The SDK ships the entry point, so call it the way its own
++        // integration does; reflection keeps the class optional for builds without it.
++        try {
++            Class.forName("com.epicgames.mobile.eossdk.EOSSDK")
++                    .getMethod("init", android.app.Activity.class)
++                    .invoke(null, this);
++        } catch (Throwable ignored) {
++            // No EOS Java half in this package: the link panel already says the bridge is missing.
++        }
          displayPreferences = new DisplayPreferences(this);
          // Made here, on the UI thread: the game reads and writes it from its own.
          clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
