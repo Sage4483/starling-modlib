@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..b04d621
+index 0000000..473b965
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,499 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47824,6 +47824,40 @@ index 0000000..b04d621
 +        g_pumpAttached = false;
 +        g_pumpEnv = nullptr;
 +    }
++}
++
++#include <csignal>
++#include <fcntl.h>
++#include <unistd.h>
++
++// A crash inside EOS leaves bridge.log ending mid-sentence, which says nothing about where it died. These handlers
++// append the signal and the faulting address before re-raising, so the last thing in the log is the crash itself.
++static char g_crashPath[512];
++static void CrashHandler(int sig, siginfo_t *info, void *ctx) {
++    (void)ctx;
++    char buf[256];
++    int n = snprintf(buf, sizeof buf, "*** CRASH signal %d addr=%p ***\n", sig,
++                     info ? info->si_addr : nullptr);
++    int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
++    if (fd >= 0) {
++        ssize_t w = write(fd, buf, (size_t)n);
++        (void)w;
++        close(fd);
++    }
++    signal(sig, SIG_DFL);
++    raise(sig);
++}
++
++static void InstallCrashHandler() {
++    snprintf(g_crashPath, sizeof g_crashPath, "%s/bridge.log", Cfg("workdir", ".").c_str());
++    struct sigaction sa{};
++    sa.sa_sigaction = CrashHandler;
++    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
++    sigemptyset(&sa.sa_mask);
++    sigaction(SIGSEGV, &sa, nullptr);
++    sigaction(SIGBUS, &sa, nullptr);
++    sigaction(SIGABRT, &sa, nullptr);
++    sigaction(SIGILL, &sa, nullptr);
 +}
 +
 +// libEOSSDK.so loaded by the app: RTLD_DEFAULT does not see its symbols unless it was opened RTLD_GLOBAL, and
@@ -47912,31 +47946,30 @@ index 0000000..b04d621
 +    mobile.ProductName = "enderlink";
 +    mobile.ProductVersion = "1.0";
 +    Log("EOS sdk version: %s", EosVersion());
-+    for (int i = 0; i < 4; i++) {
++    // The "mobile options block" variant is deliberately absent: the SDK strlen()s two fields inside the android
++    // options block, and a null there segfaults the process (seen in #195).
++    for (int i = 0; i < 3; i++) {
 +        const char *name = "mobile, no system options";
 +        EOS_InitializeOptions options = io;
 +        void *use = &options;
 +        if (i == 0) {
 +            use = &mobile;
 +        } else if (i == 1) {
-+            mobile.SystemInitializeOptions = &aio1;
-+            use = &mobile;
-+            name = "mobile + android options";
-+        } else if (i == 2) {
-+            mobile.SystemInitializeOptions = nullptr;
 +            options.SystemInitializeOptions = &aio1;
 +            name = "header + android options";
 +        } else {
 +            name = "header, no system options";
 +        }
++        LogFile("EOS: calling EOS_Initialize (%s)", name);
 +        EOS_EResult r = EOS_Initialize((const EOS_InitializeOptions *)use);
 +        Log("EOS_Initialize (%s) -> %s", name, EOS_EResult_ToString(r));
 +        if (r == EOS_Success || r == EOS_AlreadyConfigured) {
++            LogFile("EOS: calling EOS_Platform_Create (%s)", name);
 +            g_plat = EOS_Platform_Create(&po);
 +            Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
 +            if (g_plat) break;
 +        }
-+        if (i != 3) {
++        if (i != 2) {
 +            EOS_EResult sd = EOS_Shutdown();
 +            Log("EOS_Shutdown (%s) -> %s", name, EOS_EResult_ToString(sd));
 +        }
@@ -47957,9 +47990,16 @@ index 0000000..b04d621
 +        g_loginError = "platform create failed";
 +        return false;
 +    }
++    LogFile("EOS: platform ready, fetching interfaces");
 +    g_connect = EOS_Platform_GetConnectInterface(g_plat);
 +    g_p2p = EOS_Platform_GetP2PInterface(g_plat);
 +    g_lobby = EOS_Platform_GetLobbyInterface(g_plat);
++    LogFile("EOS: interfaces connect=%p p2p=%p lobby=%p", (void *)g_connect, (void *)g_p2p, (void *)g_lobby);
++    if (!g_connect || !g_p2p || !g_lobby) {
++        Log("EOS interface missing (connect=%p p2p=%p lobby=%p)", (void *)g_connect, (void *)g_p2p, (void *)g_lobby);
++        g_loginError = "EOS interface missing";
++        return false;
++    }
 +    g_sock.ApiVersion = EOS_P2P_SOCKETID_API_LATEST;
 +    strncpy(g_sock.SocketName, kSocketName, sizeof g_sock.SocketName - 1);
 +    EOS_Connect_AddNotifyAuthExpirationOptions ao{EOS_CONNECT_ADDNOTIFYAUTHEXPIRATION_API_LATEST};
@@ -48106,6 +48146,8 @@ index 0000000..b04d621
 +}
 +
 +void PumpThread() {
++    InstallCrashHandler();
++    LogFile("bridge: pump thread start");
 +    TimerResolutionBegin();
 +#ifdef __ANDROID__
 +    AttachPumpThread();
@@ -48139,7 +48181,9 @@ index 0000000..b04d621
 +            pos = e + 1;
 +        }
 +    }
++    Log("bridge: pump loop entered");
 +    while (g_running) {
++        if (!g_plat) { SleepUs(50000); continue; }
 +        EOS_Platform_Tick(g_plat);
 +        double now = Now();
 +        if (!g_loggedIn) {
