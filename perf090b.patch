@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..d1d1f85
+index 0000000..e7b459f
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,846 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48255,6 +48255,62 @@ index 0000000..d1d1f85
 +    return gate[0] == 0x20 && gate[1] == 0x00 && gate[2] == 0x80 && gate[3] == 0x52 && gate[7] == 0xc0;
 +}
 +
++// The android block is checked by 0xc7e41c before anything else runs; its return value becomes Initialize's result and
++// only 0 means "go on". The outcomes are 17000 (the SDK's JavaVM slot was empty), 17001 (ApiVersion 1 and the block's
++// JavaVM is not the stored one) and 17002 (ApiVersion > 1 and the block carries a JavaVM anyway). Neither 17000 nor any
++// of them is an EOS_EResult, so EOS_EResult_ToString answers "EOS_UnexpectedError" for all of them - which is why every
++// build so far looked like the same opaque failure. Run the check here by hand and name its code, then fill the slot the
++// validator reads when that is what it is missing (the app is the side that owns the JavaVM on Android).
++static void ProbeAndroidBlock(ElAndroidInitOptions *block) {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
++    auto base = (uintptr_t)info.dli_fbase;
++    auto check = (int (*)(const void *))(base + 0xc7e41c);
++    int r = -99;  // -99: crashed
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        r = check(block);
++        g_guardArmed = 0;
++    } else {
++        Log("EOS: android block check crashed");
++    }
++    LogFile("EOS: android block -> %d (0 ok, 17000 vm slot empty, 17001 v1 vm mismatch, 17002 v2 carries a vm)",
++            r);
++    if (r != 17000) return;
++    // The validator dereferences the struct at 0x1871248 and reads its first field as the JavaVM; the same struct is what
++    // JNI_OnLoad fills. Put the VM there and check the block again, so the log says whether that was the whole story.
++    auto slot = (uintptr_t *)(base + 0x1871248);
++    uintptr_t state = 0;
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        state = *slot;
++        g_guardArmed = 0;
++    } else {
++        Log("EOS: vm slot read crashed");
++        return;
++    }
++    LogFile("EOS: vm slot 0x1871248 -> %p (first field %p)", (void *)state,
++            state ? *(void **)state : nullptr);
++    if (!state) return;
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        *(void **)state = ElAndroidJavaVm();
++        g_guardArmed = 0;
++    } else {
++        Log("EOS: vm slot write crashed");
++        return;
++    }
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        r = check(block);
++        g_guardArmed = 0;
++    } else {
++        r = -99;
++        Log("EOS: android block recheck crashed");
++    }
++    LogFile("EOS: android block after storing the vm -> %d", r);
++}
++
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
 +// in the SDK's module table, the next runs the platform lazy-init. Both must return true, so naming each result turns
 +// the opaque code into "which one said no" - the SDK's own log stays silent until Initialize has succeeded.
@@ -48384,6 +48440,7 @@ index 0000000..d1d1f85
 +            aio.ExternalPath ? aio.ExternalPath : "null");
 +    LogFile("EOS: crypto gate %s", CryptoGatePatched() ? "patched (PlatformCrypto is absent on Android)"
 +                                                       : "NOT patched (this APK carries an unpatched SDK)");
++    ProbeAndroidBlock(&aio);
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
@@ -48395,6 +48452,7 @@ index 0000000..d1d1f85
 +        return false;
 +    }
 +    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
++    LogFile("EOS_Initialize raw=%d (0x%x)", (int)r, (unsigned)r);
 +    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
 +        DumpJavaTrace();
 +        ProbeCryptoRegistry("after Initialize");
