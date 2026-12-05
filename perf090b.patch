@@ -49209,10 +49209,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..8ae7f44
+index 0000000..7d721ea
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,577 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -49220,6 +49220,8 @@ index 0000000..8ae7f44
 +#ifdef __ANDROID__
 +#include <dlfcn.h>
 +#include <jni.h>
++#include <condition_variable>
++#include <mutex>
 +#endif
 +
 +// ---------------------------------------------------------------------------------------------
@@ -49406,6 +49408,30 @@ index 0000000..8ae7f44
 +    }
 +    if (!userAgent && env->ExceptionCheck()) env->ExceptionClear();
 +    LogFile("EOS java: setUserAgent -> %p", (void *)userAgent);
++}
++
++// The EOS SDK resolves its Java half through the class loader of the thread that calls EOS_Initialize. A pthread the
++// bridge attached itself has no Java frame, so that loader is the boot one: FindClass("com.epicgames.mobile.eossdk.EOSSDK")
++// came back null and loadClass threw - the EOS_UnexpectedError of every build up to #202. EnderLinkBoot (Java) creates a
++// thread that runs an app class, which parks in here until el_start has the workdir and baked product, then runs the
++// whole pump on that thread.
++static std::mutex g_bootMutex;
++static std::condition_variable g_bootCv;
++static bool g_bootParked = false;
++static bool g_bootGo = false;
++
++extern "C" JNIEXPORT void JNICALL Java_io_github_juanluci_starling_EnderLinkBoot_boot(JNIEnv *, jclass) {
++    {
++        std::lock_guard<std::mutex> lk(g_bootMutex);
++        g_bootParked = true;
++    }
++    g_bootCv.notify_all();
++    {
++        std::unique_lock<std::mutex> lk(g_bootMutex);
++        g_bootCv.wait(lk, [] { return g_bootGo; });
++    }
++    LogFile("bridge: pump runs on the Java boot thread");
++    PumpThread();
 +}
 +#endif
 +
@@ -49749,6 +49775,18 @@ index 0000000..8ae7f44
 +    PlatformInit();
 +    g_name = Cfg("name", "Player");
 +    g_running = true;
++#ifdef __ANDROID__
++    // EnderLinkBoot's thread already parked with a JNIEnv this app's class loader answers for: EOS needs that thread,
++    // so wake it instead of spawning a pthread that cannot see the SDK's Java classes.
++    {
++        std::lock_guard<std::mutex> lk(g_bootMutex);
++        if (g_bootParked) {
++            g_bootGo = true;
++            g_bootCv.notify_all();
++            return true;
++        }
++    }
++#endif
 +    g_pumpThread = std::thread(PumpThread);
 +    return true;
 +}
@@ -50444,3 +50482,61 @@ index 0000000..9af6ef5
 +        sendto(g_announceSock, pkt.data(), (int)pkt.size(), 0, (sockaddr *)&dst, sizeof dst);
 +    }
 +}
+diff --git a/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java b/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java
+new file mode 100644
+index 0000000..8599b6a
+--- /dev/null
++++ b/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java
+@@ -0,0 +1,39 @@
++package io.github.juanluci.starling;
++
++/**
++ * Owns the thread EnderLink's bridge runs on.
++ *
++ * <p>The Android EOS SDK is not self-contained: during EOS_Initialize it resolves its Java half,
++ * com.epicgames.mobile.eossdk.EOSSDK, through the class loader of the calling thread. A pthread the
++ * bridge attached itself has no Java frame, so that lookup lands on the boot loader, comes back
++ * empty, and Initialize answers EOS_UnexpectedError instead of starting. A thread created here runs
++ * a method of an app class, so the same lookup finds the SDK's classes in the APK's dex.
++ *
++ * <p>The thread parks until the game has handed the bridge its workdir and commands (el_start);
++ * nothing runs at launch, so a world that never opens a room pays no EOS cost.
++ */
++public final class EnderLinkBoot {
++    private EnderLinkBoot() {
++    }
++
++    /** Starts the parking thread. Safe to call before the bridge is loaded; a build without it is skipped. */
++    public static void start() {
++        Thread thread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                try {
++                    System.loadLibrary("enderlink_bridge");
++                } catch (UnsatisfiedLinkError e) {
++                    // A build without the bridge: the panel already says so.
++                    return;
++                }
++                boot();
++            }
++        }, "enderlink-boot");
++        thread.setDaemon(true);
++        thread.start();
++    }
++
++    /** Blocks in the bridge until el_start, then runs EOS and the tunnel pump on this thread. */
++    private static native void boot();
++}
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+index 07d9d0e..c084267 100644
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -205,6 +205,8 @@ public class StarlingActivity extends NativeActivity {
+         // Before super.onCreate starts the game's thread, which reads it first thing.
+         onStorage(sharedFolder(this));
+         super.onCreate(savedInstanceState);
++        // Park EnderLink's pump on a thread this app's class loader can answer for (EnderLinkBoot).
++        EnderLinkBoot.start();
+         displayPreferences = new DisplayPreferences(this);
+         // Made here, on the UI thread: the game reads and writes it from its own.
+         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
