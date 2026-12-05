@@ -49209,10 +49209,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..7d721ea
+index 0000000..0aca73a
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,577 @@
+@@ -0,0 +1,665 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -49410,6 +49410,81 @@ index 0000000..7d721ea
 +    LogFile("EOS java: setUserAgent -> %p", (void *)userAgent);
 +}
 +
++// What the SDK's Java half holds once EnderLinkBoot has called EOSSDK.init(Activity): GetActivity() is the field the
++// class loader lookups (and the overlay) read. Null here means init never ran; its own failure is in the boot report.
++static void ProbeEosJavaState() {
++    JNIEnv *env = g_pumpEnv;
++    if (!env) return;
++    jclass cls = env->FindClass("com/epicgames/mobile/eossdk/EOSSDK");
++    if (!cls) {
++        if (env->ExceptionCheck()) env->ExceptionClear();
++        LogFile("EOS java state: EOSSDK not found");
++        return;
++    }
++    jmethodID getAct = env->GetStaticMethodID(cls, "GetActivity", "()Landroid/app/Activity;");
++    jobject act = getAct ? env->CallStaticObjectMethod(cls, getAct) : nullptr;
++    if (env->ExceptionCheck()) {
++        env->ExceptionClear();
++        LogFile("EOS java state: GetActivity threw");
++    }
++    LogFile("EOS java state: GetActivity -> %p", (void *)act);
++    jmethodID getCtx = env->GetStaticMethodID(cls, "GetApplicationContext", "()Landroid/content/Context;");
++    jobject ctx = getCtx ? env->CallStaticObjectMethod(cls, getCtx) : nullptr;
++    if (env->ExceptionCheck()) {
++        env->ExceptionClear();
++        LogFile("EOS java state: GetApplicationContext threw");
++    }
++    LogFile("EOS java state: GetApplicationContext -> %p", (void *)ctx);
++    jobject from = act ? act : ctx;
++    if (!from) {
++        LogFile("EOS java state: no Activity and no Context - init(Activity) did not run");
++        return;
++    }
++    jclass fromCls = env->GetObjectClass(from);
++    jmethodID getLoader = env->GetMethodID(fromCls, "getClassLoader", "()Ljava/lang/ClassLoader;");
++    jobject loader = getLoader ? env->CallObjectMethod(from, getLoader) : nullptr;
++    if (env->ExceptionCheck()) env->ExceptionClear();
++    LogFile("EOS java state: activity.getClassLoader -> %p", (void *)loader);
++    if (!loader) return;
++    jclass loaderCls = env->GetObjectClass(loader);
++    jmethodID load = env->GetMethodID(loaderCls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
++    jstring name = env->NewStringUTF("com.epicgames.mobile.eossdk.EOSSDK");
++    jobject found = (load && name) ? env->CallObjectMethod(loader, load, name) : nullptr;
++    bool threw = env->ExceptionCheck() == JNI_TRUE;
++    if (threw) env->ExceptionClear();
++    LogFile("EOS java state: activity loader loadClass(EOSSDK) -> %p%s", (void *)found, threw ? " (threw)" : "");
++}
++
++// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
++// in the SDK's module table, the next runs the platform lazy-init. Both must return true, so naming each result turns
++// the opaque code into "which one said no" - the SDK's own log stays silent until Initialize has succeeded.
++static void ProbeInitGates() {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) {
++        LogFile("EOS gates: no module base");
++        return;
++    }
++    auto base = (uintptr_t)info.dli_fbase;
++    auto cryptoGate = (bool (*)())(base + 0x907ea0);
++    auto lazyGate = (bool (*)())(base + 0x907f38);
++    bool crypto = false, lazy = false;
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        crypto = cryptoGate();
++        g_guardArmed = 0;
++    } else {
++        Log("EOS gates: PlatformCrypto check crashed");
++    }
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        lazy = lazyGate();
++        g_guardArmed = 0;
++    } else {
++        Log("EOS gates: lazy init crashed");
++    }
++    LogFile("EOS gates: PlatformCrypto=%d lazyInit=%d", (int)crypto, (int)lazy);
++}
++
 +// The EOS SDK resolves its Java half through the class loader of the thread that calls EOS_Initialize. A pthread the
 +// bridge attached itself has no Java frame, so that loader is the boot one: FindClass("com.epicgames.mobile.eossdk.EOSSDK")
 +// came back null and loadClass threw - the EOS_UnexpectedError of every build up to #202. EnderLinkBoot (Java) creates a
@@ -49420,7 +49495,17 @@ index 0000000..7d721ea
 +static bool g_bootParked = false;
 +static bool g_bootGo = false;
 +
-+extern "C" JNIEXPORT void JNICALL Java_io_github_juanluci_starling_EnderLinkBoot_boot(JNIEnv *, jclass) {
++extern "C" JNIEXPORT void JNICALL Java_io_github_juanluci_starling_EnderLinkBoot_boot(JNIEnv *env, jclass,
++                                                                                     jstring report) {
++    // The Java half's own account of loading the SDK and calling EOSSDK.init(Activity): without it every failure
++    // there is invisible, because the SDK turns it into one error code.
++    if (report && env) {
++        const char *r = env->GetStringUTFChars(report, nullptr);
++        if (r) {
++            LogFile("bridge: java boot report: %s", r);
++            env->ReleaseStringUTFChars(report, r);
++        }
++    }
 +    {
 +        std::lock_guard<std::mutex> lk(g_bootMutex);
 +        g_bootParked = true;
@@ -49471,6 +49556,8 @@ index 0000000..7d721ea
 +    StoreJavaVmInEosSdk();
 +    // Name the Java half's lookup result before Initialize turns it into an opaque error code.
 +    ProbeEosJava();
++    // And what EOSSDK.init(Activity) left behind, since the SDK reads the Activity from there.
++    ProbeEosJavaState();
 +    // The android block this SDK actually reads is {ApiVersion, JavaVM, path, path} - verifiable in the validator called
 +    // from EOS_Initialize: ApiVersion must be 1 or 2, for v1 [block+8] must equal the JavaVM stored by JNI_OnLoad, and
 +    // [block+0x10] / [block+0x18] are strlen'd as two optional paths. Everything else in earlier builds fed it garbage.
@@ -49494,6 +49581,7 @@ index 0000000..7d721ea
 +        return false;
 +    }
 +    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) ProbeInitGates();
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
 +        // Only now is the logging system alive; every earlier build configured it before Initialize and got
 +        // EOS_UnexpectedError every single time.
@@ -50484,20 +50572,28 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java b/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java
 new file mode 100644
-index 0000000..8599b6a
+index 0000000..d00a5d7
 --- /dev/null
 +++ b/packaging/android/java/io/github/juanluci/starling/EnderLinkBoot.java
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,70 @@
 +package io.github.juanluci.starling;
 +
++import android.app.Activity;
++
++import java.lang.reflect.Method;
++
 +/**
-+ * Owns the thread EnderLink's bridge runs on.
++ * Owns the thread EnderLink's bridge runs on, and sets up the EOS SDK's Java half before it starts.
 + *
-+ * <p>The Android EOS SDK is not self-contained: during EOS_Initialize it resolves its Java half,
-+ * com.epicgames.mobile.eossdk.EOSSDK, through the class loader of the calling thread. A pthread the
-+ * bridge attached itself has no Java frame, so that lookup lands on the boot loader, comes back
-+ * empty, and Initialize answers EOS_UnexpectedError instead of starting. A thread created here runs
-+ * a method of an app class, so the same lookup finds the SDK's classes in the APK's dex.
++ * <p>The Android EOS SDK is not self-contained: it resolves its Java half,
++ * com.epicgames.mobile.eossdk.EOSSDK, through the class loader it took from the Activity, and it is
++ * EOSSDK.init(Activity) that puts that Activity (and its application Context) in the SDK's static
++ * fields. A pthread the bridge attached itself has no Java frame, so the lookup lands on the boot
++ * loader, comes back empty, and Initialize answers EOS_UnexpectedError. A thread created here runs a
++ * method of an app class, so the same lookup finds the SDK's classes in the APK's dex.
++ *
++ * <p>Every step is written into the boot report the bridge appends to bridge.log: a failure here is
++ * otherwise invisible, because the SDK swallows it into one opaque error code.
 + *
 + * <p>The thread parks until the game has handed the bridge its workdir and commands (el_start);
 + * nothing runs at launch, so a world that never opens a room pays no EOS cost.
@@ -50506,18 +50602,41 @@ index 0000000..8599b6a
 +    private EnderLinkBoot() {
 +    }
 +
-+    /** Starts the parking thread. Safe to call before the bridge is loaded; a build without it is skipped. */
-+    public static void start() {
++    /** Starts the parking thread. Safe before the bridge is loaded; a build without it is skipped. */
++    public static void start(final Activity activity) {
 +        Thread thread = new Thread(new Runnable() {
 +            @Override
 +            public void run() {
++                StringBuilder report = new StringBuilder();
++
++                // The SDK's own library first, so the runtime runs its JNI_OnLoad with this app's loader.
++                try {
++                    System.loadLibrary("EOSSDK");
++                    report.append("loadLibrary(EOSSDK) ok; ");
++                } catch (Throwable t) {
++                    report.append("loadLibrary(EOSSDK) threw ").append(t).append("; ");
++                }
++
++                try {
++                    Class<?> sdk = Class.forName("com.epicgames.mobile.eossdk.EOSSDK");
++                    Method init = sdk.getMethod("init", Activity.class);
++                    init.invoke(null, activity);
++                    report.append("EOSSDK.init ok; ");
++                } catch (Throwable t) {
++                    report.append("EOSSDK.init threw ").append(t);
++                    if (t.getCause() != null) {
++                        report.append(" cause=").append(t.getCause());
++                    }
++                    report.append("; ");
++                }
++
 +                try {
 +                    System.loadLibrary("enderlink_bridge");
 +                } catch (UnsatisfiedLinkError e) {
 +                    // A build without the bridge: the panel already says so.
 +                    return;
 +                }
-+                boot();
++                boot(report.toString());
 +            }
 +        }, "enderlink-boot");
 +        thread.setDaemon(true);
@@ -50525,28 +50644,20 @@ index 0000000..8599b6a
 +    }
 +
 +    /** Blocks in the bridge until el_start, then runs EOS and the tunnel pump on this thread. */
-+    private static native void boot();
++    private static native void boot(String report);
 +}
 diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
-index 07d9d0e..8b30f05 100644
+index 07d9d0e..3885821 100644
 --- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
 +++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
-@@ -205,6 +205,18 @@ public class StarlingActivity extends NativeActivity {
+@@ -205,6 +205,10 @@ public class StarlingActivity extends NativeActivity {
          // Before super.onCreate starts the game's thread, which reads it first thing.
          onStorage(sharedFolder(this));
          super.onCreate(savedInstanceState);
-+        // Park EnderLink's pump on a thread this app's class loader can answer for (EnderLinkBoot).
-+        EnderLinkBoot.start();
-+        // EOS's Android half keeps the Activity in a static field and reaches its own classes (and the overlay)
-+        // through that Activity's class loader. The SDK ships the entry point, so call it the way its own
-+        // integration does; reflection keeps the class optional for builds without it.
-+        try {
-+            Class.forName("com.epicgames.mobile.eossdk.EOSSDK")
-+                    .getMethod("init", android.app.Activity.class)
-+                    .invoke(null, this);
-+        } catch (Throwable ignored) {
-+            // No EOS Java half in this package: the link panel already says the bridge is missing.
-+        }
++        // Park EnderLink's pump on a thread this app's class loader can answer for, and hand the EOS SDK its
++        // Activity on it: init(Activity) is what makes the SDK's Java half reachable, and it runs on that
++        // thread so the class loader lookups land in this APK instead of on the boot loader (EnderLinkBoot).
++        EnderLinkBoot.start(this);
          displayPreferences = new DisplayPreferences(this);
          // Made here, on the UI thread: the game reads and writes it from its own.
          clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
