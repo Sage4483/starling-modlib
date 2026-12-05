@@ -19156,10 +19156,10 @@ index 3cc9569..9531ac4 100644
              sys.exit("build_apk: no library of the game needs libemutls.so: its thread locals would have no runtime")
 diff --git a/packaging/android/enderlink/build_android.sh b/packaging/android/enderlink/build_android.sh
 new file mode 100755
-index 0000000..1fad84c
+index 0000000..5f1b7ae
 --- /dev/null
 +++ b/packaging/android/enderlink/build_android.sh
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,36 @@
 +#!/usr/bin/env bash
 +# EnderLink's bridge as the APK's own library: `libenderlink_bridge.so` in lib/arm64-v8a/, beside
 +# `libEOSSDK.so` it links (the EOS Android SDK keeps the process's JavaVM, so the bridge cannot be a
@@ -19191,6 +19191,9 @@ index 0000000..1fad84c
 +  -L"$SDK/lib/arm64-v8a" -l:libEOSSDK.so \
 +  -Wl,-soname,libenderlink_bridge.so -Wl,--no-undefined
 +cp "$SDK/lib/arm64-v8a/libEOSSDK.so" "$OUT/libEOSSDK.so"
++# EOS_Initialize's "PlatformCrypto" gate: the module is never registered on Android, so the
++# shipped copy answers its check yes (patch_eos_crypto.py says why).
++python3 "$HERE/patch_eos_crypto.py" "$OUT/libEOSSDK.so"
 +rm -rf "$OBJ"
 +ls -l "$OUT"
 diff --git a/packaging/android/enderlink/include/eos_IOS_auth.h b/packaging/android/enderlink/include/eos_IOS_auth.h
@@ -47901,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..4c3124c
+index 0000000..d1d1f85
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,788 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48238,26 +48241,18 @@ index 0000000..4c3124c
 +    LogFile("EOS: PlatformCrypto at %s -> registered=%p table=%p tableHit=%p id=%d", tag, hit, reg, hit2, id);
 +}
 +
-+// The module table the Initialize gate reads ("PlatformCrypto") is filled lazily: the get-or-create at base+0xbb1d9c
-+// inserts that name the first time a cryptographic call needs it (a big encrypt/decrypt routine calls it through its
-+// only two call sites of `bl 0xbb1d9c`). A start that never made such a call reaches the gate with an empty table and
-+// gets EOS_UnexpectedError - which is what every build so far has done. Register the module by hand and let Initialize
-+// say whether that was the whole story.
-+static void ForcePlatformCryptoModule() {
++// Initialize's tail asks the SDK module table for "PlatformCrypto" and answers EOS_UnexpectedError when the name is not
++// there - which is every Android start. The module is registered lazily (0xbb1d9c: find, then insert), only a crypto
++// call triggers it, and nothing on the start-up path makes one. Registering it from here was tried and is impossible:
++// the table accessor (0x10790e8) segfaults at 0x0 before Initialize, so the table does not exist yet (build #210).
++// The packaging step therefore makes the gate itself answer true (patch_eos_crypto.py, `mov w0, #1; ret` at 0x907ea0)
++// in the copy of libEOSSDK.so this launcher ships; this only reports which of the two copies is in the APK.
++static bool CryptoGatePatched() {
 +    Dl_info info{};
-+    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
-+    auto base = (uintptr_t)info.dli_fbase;
-+    auto create = (bool (*)(const void *, int, void *))(base + 0xbb1d9c);
-+    alignas(16) unsigned char out[64] = {0};
-+    int ok = -1;  // -1: crashed
-+    if (sigsetjmp(g_guard, 1) == 0) {
-+        g_guardArmed = 1;
-+        ok = create(nullptr, 0, out) ? 1 : 0;
-+        g_guardArmed = 0;
-+    } else {
-+        Log("EOS: PlatformCrypto create crashed");
-+    }
-+    LogFile("EOS: PlatformCrypto create -> %d (-1 = crashed)", ok);
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return false;
++    auto gate = (const unsigned char *)((uintptr_t)info.dli_fbase + 0x907ea0);
++    // mov w0, #1; ret
++    return gate[0] == 0x20 && gate[1] == 0x00 && gate[2] == 0x80 && gate[3] == 0x52 && gate[7] == 0xc0;
 +}
 +
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
@@ -48387,9 +48382,8 @@ index 0000000..4c3124c
 +            (const void *)io.ProductName, (const void *)io.ProductVersion, io.SystemInitializeOptions,
 +            (int)aio.ApiVersion, aio.Reserved, aio.PrivatePath ? aio.PrivatePath : "null",
 +            aio.ExternalPath ? aio.ExternalPath : "null");
-+    ProbeCryptoRegistry("before Initialize");
-+    ForcePlatformCryptoModule();
-+    ProbeCryptoRegistry("after create");
++    LogFile("EOS: crypto gate %s", CryptoGatePatched() ? "patched (PlatformCrypto is absent on Android)"
++                                                       : "NOT patched (this APK carries an unpatched SDK)");
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
@@ -49394,6 +49388,74 @@ index 0000000..9af6ef5
 +        sendto(g_announceSock, pkt.data(), (int)pkt.size(), 0, (sockaddr *)&dst, sizeof dst);
 +    }
 +}
+diff --git a/packaging/android/enderlink/patch_eos_crypto.py b/packaging/android/enderlink/patch_eos_crypto.py
+new file mode 100644
+index 0000000..ae852ef
+--- /dev/null
++++ b/packaging/android/enderlink/patch_eos_crypto.py
+@@ -0,0 +1,62 @@
++#!/usr/bin/env python3
++"""Let `EOS_Initialize` start on Android without the SDK's own "PlatformCrypto" module.
++
++`EOS_Initialize`'s tail (libEOSSDK.so 1.20.1, arm64) looks "PlatformCrypto" up in the SDK's
++module table (`0x907ea0`, called at `0x9075e0`) and answers `EOS_UnexpectedError` whenever the
++name is not there - which is every Android start: the module is registered lazily by the first
++cryptographic call (`0xbb1d9c`, a get-or-create that runs `find`, then `insert`), and nothing in
++the Android start-up path makes one. Every other gate passes, and `EOS_Platform_Create` never
++gets a chance to run.
++
++So the check is made to answer "yes": the function's first two instructions become `mov w0, #1;
++ret`, keeping every other byte of the SDK as it shipped. The bridge logs that it found the patch
++(`EOS: crypto gate patched`), and a driver that later needs the missing module shows it by
++failing where it does instead of as an opaque `EOS_UnexpectedError` at Initialize.
++
++    patch_eos_crypto.py <libEOSSDK.so>
++"""
++import struct
++import sys
++
++GATE_VADDR = 0x907EA0
++ORIGINAL = bytes.fromhex("ff0301d1")  # sub sp, sp, #0x40
++PATCHED = bytes.fromhex("20008052d65f03c0")  # mov w0, #1; ret
++
++
++def file_offset(data: bytes, vaddr: int) -> int:
++    e_phoff = struct.unpack_from("<Q", data, 0x20)[0]
++    e_phentsize = struct.unpack_from("<H", data, 0x36)[0]
++    e_phnum = struct.unpack_from("<H", data, 0x38)[0]
++    for i in range(e_phnum):
++        at = e_phoff + i * e_phentsize
++        if struct.unpack_from("<I", data, at)[0] != 1:  # PT_LOAD
++            continue
++        offset = struct.unpack_from("<Q", data, at + 0x08)[0]
++        base = struct.unpack_from("<Q", data, at + 0x10)[0]
++        size = struct.unpack_from("<Q", data, at + 0x20)[0]
++        if base <= vaddr < base + size:
++            return offset + (vaddr - base)
++    raise SystemExit(f"patch_eos_crypto: no segment holds {GATE_VADDR:#x}")
++
++
++def main() -> None:
++    if len(sys.argv) != 2:
++        raise SystemExit(__doc__)
++    path = sys.argv[1]
++    data = bytearray(open(path, "rb").read())
++    at = file_offset(data, GATE_VADDR)
++    if data[at : at + len(PATCHED)] == PATCHED:
++        print(f"patch_eos_crypto: {path} already patched")
++        return
++    if data[at : at + len(ORIGINAL)] != ORIGINAL:
++        raise SystemExit(
++            f"patch_eos_crypto: {path} at {at:#x} starts {bytes(data[at:at+4]).hex()}, "
++            f"not the 1.20.1 gate ({ORIGINAL.hex()}); the SDK version moved"
++        )
++    data[at : at + len(PATCHED)] = PATCHED
++    open(path, "wb").write(data)
++    print(f"patch_eos_crypto: {path} gate at {GATE_VADDR:#x} now returns true")
++
++
++if __name__ == "__main__":
++    main()
 diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
 new file mode 100644
 index 0000000..415f708
