@@ -18700,6 +18700,116 @@ index 1d7b567..efb6287 100644
      // The sound events, the GUI sprites' metadata and the language are read here too, not in
      // the frame that applies the reload (about 20 ms of it).
      let (render, atlas, panorama, (sounds, ui_metadata, language)) = std::thread::scope(|s| {
+diff --git a/crates/horizon-client/src/ha_launcher/game.rs b/crates/horizon-client/src/ha_launcher/game.rs
+index 9ffde32..2ba1926 100644
+--- a/crates/horizon-client/src/ha_launcher/game.rs
++++ b/crates/horizon-client/src/ha_launcher/game.rs
+@@ -30,6 +30,9 @@ pub struct Renderer {
+     pub info: wgpu::AdapterInfo,
+     /// The first frame reached the screen: StarlingActivity holds its window back until then.
+     shown: bool,
++    /// `graphics::RENDERER_MARKER`, written before this opened the device: removed with the
++    /// first frame, so a driver that dies before it sends the next start to OpenGL ES.
++    pub start_marker: Option<std::path::PathBuf>,
+ }
+ 
+ impl Renderer {
+@@ -74,6 +77,9 @@ impl Renderer {
+         }
+         if !self.shown {
+             self.shown = true;
++            if let Some(marker) = self.start_marker.take() {
++                let _ = std::fs::remove_file(marker);
++            }
+             crate::android::first_frame_shown();
+         }
+         Ok(true)
+@@ -113,6 +119,7 @@ pub fn loading_renderer(
+         config: Surface { width, height },
+         info,
+         shown: false,
++        start_marker: None,
+     })
+ }
+ 
+diff --git a/crates/horizon-client/src/ha_launcher/launcher.rs b/crates/horizon-client/src/ha_launcher/launcher.rs
+index 8b4f811..6fd55c0 100644
+--- a/crates/horizon-client/src/ha_launcher/launcher.rs
++++ b/crates/horizon-client/src/ha_launcher/launcher.rs
+@@ -264,18 +264,39 @@ impl Launcher {
+             .then(|| {
+                 crate::ha_launcher::client::resource_source::ResourceSource::directory(resources)
+             });
++        // A start that died inside the graphics driver before its first frame left the marker
++        // behind (`graphics_startup`): this one opens with OpenGL ES instead of dying again.
++        let home = crate::ha_launcher::client::logging::private_home();
++        let driver_died = crate::ha_launcher::client::android_runtime::graphics_startup::recover(&home);
++        if driver_died {
++            log::warn!(
++                "Launcher: the last start ended inside the graphics driver before its first \
++                 frame; the graphics API is OpenGL ES now"
++            );
++        }
++        let open_gl = driver_died
++            || self.catalog.config.renderer == crate::ha_launcher::catalog::RendererMode::OpenGl;
++        if !open_gl {
++            // Vulkan may die in its first submit (a PowerVR BXM-8-256's 1.15 does): the marker
++            // written before the device opens is what the next start reads.
++            crate::ha_launcher::client::android_runtime::graphics_startup::configure(home.clone());
++        }
+         let mut renderer = game::loading_renderer(
+             window.clone(),
+             false,
+             None,
+             None,
+             None,
+-            if self.catalog.config.renderer == crate::ha_launcher::catalog::RendererMode::OpenGl {
++            if open_gl {
+                 crate::ha_launcher::client::graphics::GraphicsApi::OpenGl
+             } else {
+                 crate::ha_launcher::client::graphics::GraphicsApi::Auto
+             },
+         )?;
++        if !open_gl {
++            renderer.start_marker =
++                Some(home.join(crate::ha_launcher::client::graphics::RENDERER_MARKER));
++        }
+         let panorama = Arc::new(crate::ha_launcher::client::gfx::panorama::Faces::colour([
+             0, 0, 0, 255,
+         ]));
+diff --git a/crates/horizon-client/src/ha_launcher/mod.rs b/crates/horizon-client/src/ha_launcher/mod.rs
+index 563505c..a28a3fc 100644
+--- a/crates/horizon-client/src/ha_launcher/mod.rs
++++ b/crates/horizon-client/src/ha_launcher/mod.rs
+@@ -127,10 +127,25 @@ pub(crate) mod client {
+         pub fn set_experimental_leaf_culling(_enabled: bool) {}
+         /// Horizon Android's Vulkan start-up marker; Starling's game keeps its own
+         /// (`graphics::RENDERER_MARKER`) and goes to OpenGL ES by itself after a failed start.
++        /// The launcher's own boot screen has no such second chance — a driver that dies in its
++        /// first `vkQueueSubmit` (a PowerVR BXM-8-256's 1.15 does, 2026-12-05) takes the
++        /// launcher down before any setting can be reached — so it writes the same marker and
++        /// reads it the same way.
+         pub mod graphics_startup {
+-            pub fn configure(_home: std::path::PathBuf) {}
+-            pub fn recover(_home: &std::path::Path) -> bool {
+-                false
++            use std::path::{Path, PathBuf};
++
++            fn marker(home: &Path) -> PathBuf {
++                home.join(crate::ha_launcher::client::graphics::RENDERER_MARKER)
++            }
++            /// Written before the launcher opens its device: left behind when the driver dies
++            /// before the first frame, which `recover` finds at the next start.
++            pub fn configure(home: std::path::PathBuf) {
++                let _ = std::fs::write(marker(&home), "the launcher's renderer was starting\n");
++            }
++            /// Whether the last start died inside the graphics driver before its first frame:
++            /// removes the marker, and the launcher then opens with OpenGL ES.
++            pub fn recover(home: &Path) -> bool {
++                std::fs::remove_file(marker(home)).is_ok()
+             }
+         }
+     }
 diff --git a/crates/horizon-client/src/lib.rs b/crates/horizon-client/src/lib.rs
 index 4adb49b..cecaf8a 100644
 --- a/crates/horizon-client/src/lib.rs
@@ -47791,10 +47901,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..07dad72
+index 0000000..4c3124c
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,770 @@
+@@ -0,0 +1,797 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48114,15 +48224,40 @@ index 0000000..07dad72
 +    int id = -1;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
-+        hit = find("PlatformCrypto");
 +        reg = table();
-+        hit2 = findInTable(reg, "PlatformCrypto", &id);
++        // The table is null until the SDK has built it: looking into it would be the crash, not the news.
++        if (reg) {
++            hit = find("PlatformCrypto");
++            hit2 = findInTable(reg, "PlatformCrypto", &id);
++        }
 +        g_guardArmed = 0;
 +    } else {
 +        Log("EOS: PlatformCrypto lookup crashed (%s)", tag);
 +        return;
 +    }
 +    LogFile("EOS: PlatformCrypto at %s -> registered=%p table=%p tableHit=%p id=%d", tag, hit, reg, hit2, id);
++}
++
++// The module table the Initialize gate reads ("PlatformCrypto") is filled lazily: the get-or-create at base+0xbb1d9c
++// inserts that name the first time a cryptographic call needs it (a big encrypt/decrypt routine calls it through its
++// only two call sites of `bl 0xbb1d9c`). A start that never made such a call reaches the gate with an empty table and
++// gets EOS_UnexpectedError - which is what every build so far has done. Register the module by hand and let Initialize
++// say whether that was the whole story.
++static void ForcePlatformCryptoModule() {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
++    auto base = (uintptr_t)info.dli_fbase;
++    auto create = (bool (*)(const void *, int, void *))(base + 0xbb1d9c);
++    alignas(16) unsigned char out[64] = {0};
++    int ok = -1;  // -1: crashed
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        ok = create(nullptr, 0, out) ? 1 : 0;
++        g_guardArmed = 0;
++    } else {
++        Log("EOS: PlatformCrypto create crashed");
++    }
++    LogFile("EOS: PlatformCrypto create -> %d (-1 = crashed)", ok);
 +}
 +
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
@@ -48253,6 +48388,8 @@ index 0000000..07dad72
 +            (int)aio.ApiVersion, aio.Reserved, aio.PrivatePath ? aio.PrivatePath : "null",
 +            aio.ExternalPath ? aio.ExternalPath : "null");
 +    ProbeCryptoRegistry("before Initialize");
++    ForcePlatformCryptoModule();
++    ProbeCryptoRegistry("after create");
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
