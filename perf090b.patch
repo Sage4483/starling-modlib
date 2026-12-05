@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..4c086e4
+index 0000000..60d0424
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,490 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47931,9 +47931,6 @@ index 0000000..4c086e4
 +    // Before EOS_Initialize: the SDK only knows a JavaVM once its own JNI_OnLoad has run.
 +    Log("EOS android: vm=%p env=%p activity=%p", ElAndroidJavaVm(), g_pumpEnv, ElAndroidActivity());
 +    StoreJavaVmInEosSdk();
-+    // EOS's own error lines go to bridge.log before anything is created, so a failed create explains itself.
-+    EOS_Logging_SetCallback(OnEosLog);
-+    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
 +    // The android block this SDK actually reads is {ApiVersion, JavaVM, path, path} - verifiable in the validator called
 +    // from EOS_Initialize: ApiVersion must be 1 or 2, for v1 [block+8] must equal the JavaVM stored by JNI_OnLoad, and
 +    // [block+0x10] / [block+0x18] are strlen'd as two optional paths. Everything else in earlier builds fed it garbage.
@@ -47957,6 +47954,12 @@ index 0000000..4c086e4
 +        return false;
 +    }
 +    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
++    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
++        // Only now is the logging system alive; every earlier build configured it before Initialize and got
++        // EOS_UnexpectedError every single time.
++        EOS_Logging_SetCallback(OnEosLog);
++        EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
++    }
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
 +        LogFile("EOS: calling EOS_Platform_Create");
 +        g_plat = EOS_Platform_Create(&po);
