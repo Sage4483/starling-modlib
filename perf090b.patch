@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..e7b459f
+index 0000000..668ea79
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,846 @@
+@@ -0,0 +1,863 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48261,11 +48261,27 @@ index 0000000..e7b459f
 +// of them is an EOS_EResult, so EOS_EResult_ToString answers "EOS_UnexpectedError" for all of them - which is why every
 +// build so far looked like the same opaque failure. Run the check here by hand and name its code, then fill the slot the
 +// validator reads when that is what it is missing (the app is the side that owns the JavaVM on Android).
-+static void ProbeAndroidBlock(ElAndroidInitOptions *block) {
++static void ProbeAndroidBlock(const char *tag, ElAndroidInitOptions *block) {
 +    Dl_info info{};
 +    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
 +    auto base = (uintptr_t)info.dli_fbase;
 +    auto check = (int (*)(const void *))(base + 0xc7e41c);
++    // 0xc7e41c opens with `x22 = [0x1871248]` and dereferences it, and that state is only built inside Initialize, so an
++    // early call segfaults at 0x0 (#212 proved it). Say so instead of crashing, and let the post-Initialize call do the
++    // real check once the state exists.
++    auto statePtr = (uintptr_t *)(base + 0x1871248);
++    uintptr_t state = 0;
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        state = *statePtr;
++        g_guardArmed = 0;
++    } else {
++        Log("EOS: vm state read crashed");
++    }
++    if (!state) {
++        LogFile("EOS: android block at %s -> skipped (0x1871248 is null, the state is built inside Initialize)", "pre");
++        return;
++    }
 +    int r = -99;  // -99: crashed
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
@@ -48274,24 +48290,12 @@ index 0000000..e7b459f
 +    } else {
 +        Log("EOS: android block check crashed");
 +    }
-+    LogFile("EOS: android block -> %d (0 ok, 17000 vm slot empty, 17001 v1 vm mismatch, 17002 v2 carries a vm)",
-+            r);
++    LogFile("EOS: android block at %s -> %d (0 ok, 17000 vm slot empty, 17001 v1 vm mismatch, "
++            "17002 v2 carries a vm)", tag, r);
 +    if (r != 17000) return;
 +    // The validator dereferences the struct at 0x1871248 and reads its first field as the JavaVM; the same struct is what
 +    // JNI_OnLoad fills. Put the VM there and check the block again, so the log says whether that was the whole story.
-+    auto slot = (uintptr_t *)(base + 0x1871248);
-+    uintptr_t state = 0;
-+    if (sigsetjmp(g_guard, 1) == 0) {
-+        g_guardArmed = 1;
-+        state = *slot;
-+        g_guardArmed = 0;
-+    } else {
-+        Log("EOS: vm slot read crashed");
-+        return;
-+    }
-+    LogFile("EOS: vm slot 0x1871248 -> %p (first field %p)", (void *)state,
-+            state ? *(void **)state : nullptr);
-+    if (!state) return;
++    LogFile("EOS: vm slot 0x1871248 -> %p (first field %p)", (void *)state, *(void **)state);
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
 +        *(void **)state = ElAndroidJavaVm();
@@ -48309,6 +48313,16 @@ index 0000000..e7b459f
 +        Log("EOS: android block recheck crashed");
 +    }
 +    LogFile("EOS: android block after storing the vm -> %d", r);
++}
++
++// The second self-check in that tail runs the platform lazy init and fails the whole call when it answers no - on this
++// build the first (initialising) call answers no while every later call answers yes, so the check is what is wrong. The
++// packaging step turns that one `tbz` into a nop; report which copy this is.
++static bool LazyCheckPatch() {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return false;
++    auto at = (const unsigned char *)((uintptr_t)info.dli_fbase + 0x907604);
++    return at[0] == 0x1f && at[1] == 0x20 && at[2] == 0x03 && at[3] == 0xd5;
 +}
 +
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
@@ -48438,9 +48452,11 @@ index 0000000..e7b459f
 +            (const void *)io.ProductName, (const void *)io.ProductVersion, io.SystemInitializeOptions,
 +            (int)aio.ApiVersion, aio.Reserved, aio.PrivatePath ? aio.PrivatePath : "null",
 +            aio.ExternalPath ? aio.ExternalPath : "null");
-+    LogFile("EOS: crypto gate %s", CryptoGatePatched() ? "patched (PlatformCrypto is absent on Android)"
-+                                                       : "NOT patched (this APK carries an unpatched SDK)");
-+    ProbeAndroidBlock(&aio);
++    LogFile("EOS: crypto gate %s, lazy-init check %s",
++            CryptoGatePatched() ? "patched (PlatformCrypto is absent on Android)"
++                                : "NOT patched (this APK carries an unpatched SDK)",
++            LazyCheckPatch() ? "ignored" : "NOT ignored");
++    ProbeAndroidBlock("pre", &aio);
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
@@ -48455,6 +48471,7 @@ index 0000000..e7b459f
 +    LogFile("EOS_Initialize raw=%d (0x%x)", (int)r, (unsigned)r);
 +    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
 +        DumpJavaTrace();
++        ProbeAndroidBlock("post", &aio);
 +        ProbeCryptoRegistry("after Initialize");
 +        ProbeInitGates();
 +    }
@@ -49448,10 +49465,10 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/enderlink/patch_eos_crypto.py b/packaging/android/enderlink/patch_eos_crypto.py
 new file mode 100644
-index 0000000..ae852ef
+index 0000000..82d79a0
 --- /dev/null
 +++ b/packaging/android/enderlink/patch_eos_crypto.py
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,74 @@
 +#!/usr/bin/env python3
 +"""Let `EOS_Initialize` start on Android without the SDK's own "PlatformCrypto" module.
 +
@@ -49475,6 +49492,13 @@ index 0000000..ae852ef
 +GATE_VADDR = 0x907EA0
 +ORIGINAL = bytes.fromhex("ff0301d1")  # sub sp, sp, #0x40
 +PATCHED = bytes.fromhex("20008052d65f03c0")  # mov w0, #1; ret
++
++# The same tail then runs a "platform lazy init" (0x907f38) and answers EOS_UnexpectedError when it says no. On this
++# Android build that first call answers no while its once-flag is still clear, and every later call answers yes - so the
++# check is what fails, not the work: make the check accept whatever the call said and let the rest of Initialize run.
++LAZY_TBZ_VADDR = 0x907604
++LAZY_TBZ_ORIGINAL = bytes.fromhex("60000036")  # tbz w0, #0x0, 0x907610
++LAZY_TBZ_PATCHED = bytes.fromhex("1f2003d5")  # nop
 +
 +
 +def file_offset(data: bytes, vaddr: int) -> int:
@@ -49508,8 +49532,13 @@ index 0000000..ae852ef
 +            f"not the 1.20.1 gate ({ORIGINAL.hex()}); the SDK version moved"
 +        )
 +    data[at : at + len(PATCHED)] = PATCHED
++    at2 = file_offset(data, LAZY_TBZ_VADDR)
++    if data[at2 : at2 + len(LAZY_TBZ_PATCHED)] != LAZY_TBZ_PATCHED:
++        if data[at2 : at2 + len(LAZY_TBZ_ORIGINAL)] != LAZY_TBZ_ORIGINAL:
++            raise SystemExit(f"patch_eos_crypto: {path} at {at2:#x} is not the lazy-init check")
++        data[at2 : at2 + len(LAZY_TBZ_PATCHED)] = LAZY_TBZ_PATCHED
 +    open(path, "wb").write(data)
-+    print(f"patch_eos_crypto: {path} gate at {GATE_VADDR:#x} now returns true")
++    print(f"patch_eos_crypto: {path} gate at {GATE_VADDR:#x} now returns true, lazy check at {LAZY_TBZ_VADDR:#x} ignored")
 +
 +
 +if __name__ == "__main__":
