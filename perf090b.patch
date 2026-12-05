@@ -47791,10 +47791,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..51d73a3
+index 0000000..07dad72
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,755 @@
+@@ -0,0 +1,770 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47936,9 +47936,16 @@ index 0000000..51d73a3
 +        Log("EOS android: no attached JVM on the pump thread, skipping JNI_OnLoad");
 +        return;
 +    }
-+    auto onLoad = (jint(*)(JavaVM *, void *))dlsym(RTLD_DEFAULT, "JNI_OnLoad");
++    // RTLD_DEFAULT walks every loaded library in load order, so "JNI_OnLoad" can easily answer with somebody else's
++    // export (the game ships a dozen native libs). Ask this one library for its own symbol instead.
++    void *handle = dlopen("libEOSSDK.so", RTLD_NOW | RTLD_NOLOAD);
++    auto onLoad = handle ? (jint(*)(JavaVM *, void *))dlsym(handle, "JNI_OnLoad") : nullptr;
++    Dl_info info{};
++    if (onLoad && dladdr((void *)onLoad, &info) && info.dli_fname) {
++        LogFile("EOS android: JNI_OnLoad resolves to %s", info.dli_fname);
++    }
 +    if (!onLoad) {
-+        Log("EOS android: JNI_OnLoad missing from libEOSSDK.so");
++        Log("EOS android: JNI_OnLoad missing from libEOSSDK.so (handle=%p)", handle);
 +        return;
 +    }
 +    jint version = onLoad(g_pumpVm, nullptr);
@@ -48101,16 +48108,21 @@ index 0000000..51d73a3
 +    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
 +    auto base = (uintptr_t)info.dli_fbase;
 +    auto find = (void *(*)(const char *))(base + 0x1079618);
-+    void *hit = nullptr;
++    auto table = (void *(*)())(base + 0x10790e8);
++    auto findInTable = (void *(*)(void *, const char *, int *))(base + 0x107a07c);
++    void *hit = nullptr, *reg = nullptr, *hit2 = nullptr;
++    int id = -1;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
 +        hit = find("PlatformCrypto");
++        reg = table();
++        hit2 = findInTable(reg, "PlatformCrypto", &id);
 +        g_guardArmed = 0;
 +    } else {
 +        Log("EOS: PlatformCrypto lookup crashed (%s)", tag);
 +        return;
 +    }
-+    LogFile("EOS: PlatformCrypto in table at %s -> %p", tag, hit);
++    LogFile("EOS: PlatformCrypto at %s -> registered=%p table=%p tableHit=%p id=%d", tag, hit, reg, hit2, id);
 +}
 +
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
@@ -48224,8 +48236,11 @@ index 0000000..51d73a3
 +    // One attempt only: EOS_Initialize sets its global "configured" flag even when it crashes/fails, so a second call in
 +    // the same process just answers EOS_AlreadyConfigured.
 +    ElAndroidInitOptions aio{};
-+    aio.ApiVersion = 1;
-+    aio.Reserved = ElAndroidJavaVm();
++    // Epic documents the current shape as ApiVersion = EOS_ANDROID_INITIALIZEOPTIONS_API_LATEST with Reserved = null,
++    // the JavaVM having been stored by JNI_OnLoad; ApiVersion 1 is the older variant that carries the JavaVM in
++    // Reserved. Only v1 has ever been tried here, so take the documented one.
++    aio.ApiVersion = 2;
++    aio.Reserved = nullptr;
 +    // The block's two trailing fields are optional paths; the SDK turns them into globals before it validates the rest.
 +    // Feeding the app's own directories costs nothing and is the one layout detail an embedded client usually omits.
 +    std::string privatePath = CallEosSdkString("getPrivatePath");
