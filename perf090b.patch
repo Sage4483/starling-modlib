@@ -19052,6 +19052,14 @@ index 0000000..1fad84c
 +cp "$SDK/lib/arm64-v8a/libEOSSDK.so" "$OUT/libEOSSDK.so"
 +rm -rf "$OBJ"
 +ls -l "$OUT"
+diff --git a/packaging/android/enderlink/eos-java/.gitignore b/packaging/android/enderlink/eos-java/.gitignore
+new file mode 100644
+index 0000000..ead1d2e
+--- /dev/null
++++ b/packaging/android/enderlink/eos-java/.gitignore
+@@ -0,0 +1,2 @@
++# The root .gitignore drops *.class; these are the EOS SDK Java half and must reach the APK.
++!*.class
 diff --git a/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/BuildConfig.class b/packaging/android/enderlink/eos-java/com/epicgames/mobile/eossdk/BuildConfig.class
 new file mode 100644
 index 0000000000000000000000000000000000000000..2e93b30f1945741e35062c3421cbb54be7688a3a
