@@ -780,7 +780,7 @@ index 27c4fa2..86782bd 100644
      let _ = ARGS.set(args.clone());
      let _ = APP.set(app);
 diff --git a/crates/horizon-client/src/android_control_ui.rs b/crates/horizon-client/src/android_control_ui.rs
-index 5b6441a..2d3b9eb 100644
+index 5b6441a..113db72 100644
 --- a/crates/horizon-client/src/android_control_ui.rs
 +++ b/crates/horizon-client/src/android_control_ui.rs
 @@ -33,6 +33,8 @@ pub struct TouchUi {
@@ -892,12 +892,14 @@ index 5b6441a..2d3b9eb 100644
          };
          let max_scroll = (content_height - body_h).max(0.0);
          self.hub_max_scroll.set(max_scroll);
-@@ -3820,6 +3860,119 @@ impl TouchUi {
+@@ -3820,6 +3860,124 @@ impl TouchUi {
                      None,
                  );
              }
 +            5 => {
 +                // Tab 5: EnderLink（房间号联机）— 一整页，和推荐/操作那些页并列。
++                // 一打开这一页就把桥和 EOS 拉起来：状态卡不等任何按钮，自己从「连接中」走到「连接成功/失败」。
++                crate::enderlink::begin();
 +                let link = crate::enderlink::snapshot();
 +                ui.text(
 +                    Face::SemiBold,
@@ -915,16 +917,18 @@ index 5b6441a..2d3b9eb 100644
 +                } else {
 +                    "未加载".to_string()
 +                };
-+                let eos = match link.status.as_str() {
-+                    "online" => {
++                // 三种状态各有各的写法：EOS 连上后自己变成「连接成功」，不用等玩家再点一下。
++                let (eos, eos_ok) = match link.status.as_str() {
++                    "online" => (
 +                        if link.players.is_empty() {
-+                            "在线".to_string()
++                            "EOS 连接成功".to_string()
 +                        } else {
-+                            format!("在线 · {} 人在房", link.players.len())
-+                        }
-+                    }
-+                    "error" => format!("登录失败：{}", link.error),
-+                    _ => "连接中…".to_string(),
++                            format!("EOS 连接成功 · {} 人在房", link.players.len())
++                        },
++                        true,
++                    ),
++                    "error" => (format!("EOS 连接失败：{}", link.error), false),
++                    _ => ("EOS 连接中…".to_string(), false),
 +                };
 +                let room = if link.hosting && !link.code.is_empty() {
 +                    link.code.clone()
@@ -945,7 +949,8 @@ index 5b6441a..2d3b9eb 100644
 +                {
 +                    let ly = status_y + 12.0 + i as f32 * 22.0;
 +                    ui.text(Face::SemiBold, 9.4, cx + 12.0, ly, muted_c, k);
-+                    ui.text(Face::SemiBold, 10.2, cx + 52.0, ly - 0.5, text_c, v);
++                    let vc = if k == "EOS" && eos_ok { accent_hi } else { text_c };
++                    ui.text(Face::SemiBold, 10.2, cx + 52.0, ly - 0.5, vc, v);
 +                }
 +                let last_log = link
 +                    .log
@@ -1035,10 +1040,10 @@ index 95054b1..f7c1ef2 100644
  pub mod block_entity_item;
 diff --git a/crates/horizon-client/src/enderlink.rs b/crates/horizon-client/src/enderlink.rs
 new file mode 100644
-index 0000000..8a1dc02
+index 0000000..9cdf1bf
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink.rs
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,118 @@
 +//! EnderLink 房间号联机：Control Hub 页要显示的接口，与真正动手的那一侧分开。
 +//!
 +//! `horizon-client-lib` 不许 unsafe，而桥要通过 `dlopen` 载入；所以状态与按钮在这里（纯数据 + 函数表），
@@ -1086,6 +1091,8 @@ index 0000000..8a1dc02
 +/// 真正干活的函数表，由 Android 侧注册。
 +pub struct Ops {
 +    pub snapshot: fn() -> Snapshot,
++    /// 页面一打开就调一次：把桥和 EOS 拉起来，状态卡不用等按钮。
++    pub begin: fn(),
 +    pub host: fn(u16) -> String,
 +    pub join: fn() -> String,
 +    pub copy: fn() -> String,
@@ -1112,6 +1119,13 @@ index 0000000..8a1dc02
 +/// 页面每帧读一次。
 +pub fn snapshot() -> Snapshot {
 +    OPS.get().map(|o| (o.snapshot)()).unwrap_or_default()
++}
++
++/// 页面打开「联机」页时调：让桥自己开始初始化（桌面构建没有实现，什么都不做）。
++pub fn begin() {
++    if let Some(o) = OPS.get() {
++        (o.begin)();
++    }
 +}
 +
 +/// 开房：把世界挂上房间。`port` 是游戏自己报的局域网端口（0 = 还没对局域网开放）。
@@ -1150,10 +1164,10 @@ index 0000000..8a1dc02
 +}
 diff --git a/crates/horizon-client/src/enderlink_native.rs b/crates/horizon-client/src/enderlink_native.rs
 new file mode 100644
-index 0000000..e3c2516
+index 0000000..8965bb6
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink_native.rs
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,523 @@
 +//! Android 侧的 EnderLink：把 APK 里的 `libenderlink_bridge.so` 载起来，按桌面那套管道协议驱动它。
 +//!
 +//! 桌面上 EnderLink 模组会拉起 `enderlink-bridge.exe`，用 stdin/stdout 说话。手机上不行：EOS 的 Android
@@ -1472,6 +1486,22 @@ index 0000000..e3c2516
 +    })
 +}
 +
++/// `begin` 的实体：只排一次启动，页面重画多少次都一样。
++fn begin_once() {
++    ensure_started_async();
++}
++
++/// 页面打开「联机」页时调一次：不点任何按钮也把桥启动起来，状态卡才有东西可显示。
++/// 放在线程里，渲染线程不被 `el_start` 的初始化挡住。
++pub fn ensure_started_async() {
++    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
++    ONCE.get_or_init(|| {
++        std::thread::spawn(|| {
++            let _ = ensure_started();
++        });
++    });
++}
++
 +/// 本进程监听在 0.0.0.0 上的端口：安卓没有 GetExtendedTcpTable，读 `/proc/net/tcp{,6}`，
 +/// 先按 inode 认出「自己的 socket」，再看状态 0A（LISTEN）。安卓 10 起 `/proc/net` 常读不到，
 +/// 所以现在端口由游戏自己给（`Game::lan_port`），这里留着当兜底。
@@ -1635,6 +1665,7 @@ index 0000000..e3c2516
 +    ACTIVITY.store(activity, Ordering::SeqCst);
 +    crate::enderlink::install(crate::enderlink::Ops {
 +        snapshot: read_state,
++        begin: begin_once,
 +        host: host_world,
 +        join: join_from_clipboard,
 +        copy: copy_code,
