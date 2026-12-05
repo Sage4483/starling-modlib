@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..474afd5
+index 0000000..b04d621
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,455 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47783,14 +47783,16 @@ index 0000000..474afd5
 +};
 +
 +// Older EOS layout of EOS_InitializeOptions: ProductId/SandboxId/DeploymentId before ProductName/ProductVersion.
-+struct ElLegacyInitOptions {
++struct ElMobileInitOptions {
 +    int32_t ApiVersion;
 +    const char *ProductId;
 +    const char *SandboxId;
 +    const char *DeploymentId;
 +    const char *ProductName;
 +    const char *ProductVersion;
-+    void *Reserved;
++    void *Reserved;              // +0x30
++    void *pad38;                 // +0x38 (unused by the SDK, kept so the next field lands on +0x40)
++    void *SystemInitializeOptions;  // +0x40, only consulted when ApiVersion >= 4
 +};
 +// EOS stores the JavaVM in its own JNI_OnLoad, which the VM only calls for libraries loaded through
 +// System.loadLibrary. This bridge is a plain .so opened from the game, so libEOSSDK.so's JNI_OnLoad never runs and
@@ -47824,12 +47826,30 @@ index 0000000..474afd5
 +    }
 +}
 +
++// libEOSSDK.so loaded by the app: RTLD_DEFAULT does not see its symbols unless it was opened RTLD_GLOBAL, and
++// another library in the process may also export JNI_OnLoad, so everything below resolves symbols on this handle.
++static void *EosLib() {
++    static void *h = nullptr;
++    if (!h) {
++        h = dlopen("libEOSSDK.so", RTLD_NOW | RTLD_NOLOAD);
++        if (!h) h = dlopen("libEOSSDK.so", RTLD_NOW);
++    }
++    return h;
++}
++
++static const char *EosVersion() {
++    void *h = EosLib();
++    auto f = h ? (const char *(*)())dlsym(h, "EOS_GetVersion") : nullptr;
++    return f ? f() : "unknown";
++}
++
 +static void StoreJavaVmInEosSdk() {
 +    if (!g_pumpVm || !g_pumpEnv) {
 +        Log("EOS android: no attached JVM on the pump thread, skipping JNI_OnLoad");
 +        return;
 +    }
-+    auto onLoad = (jint(*)(JavaVM *, void *))dlsym(RTLD_DEFAULT, "JNI_OnLoad");
++    void *h = EosLib();
++    auto onLoad = (jint(*)(JavaVM *, void *))(h ? dlsym(h, "JNI_OnLoad") : nullptr);
 +    if (!onLoad) {
 +        Log("EOS android: JNI_OnLoad missing from libEOSSDK.so");
 +        return;
@@ -47876,40 +47896,50 @@ index 0000000..474afd5
 +    // EOS's own error lines go to bridge.log before anything is created, so a failed create explains itself.
 +    EOS_Logging_SetCallback(OnEosLog);
 +    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
-+    // Three layouts seen across EOS builds; run each one through Initialize + Platform_Create so the log shows which
-+    // pair actually works. Between them EOS is shut down again, so a rejected layout leaves nothing behind.
-+    ElAndroidInitOptions aio{};
-+    aio.ApiVersion = 1;
-+    aio.Reserved = ElAndroidJavaVm();
-+    ElLegacyInitOptions legacy{};
-+    legacy.ApiVersion = EOS_INITIALIZE_API_LATEST;
-+    legacy.ProductId = pid.c_str();
-+    legacy.SandboxId = sid.c_str();
-+    legacy.DeploymentId = did.c_str();
-+    legacy.ProductName = "enderlink";
-+    legacy.ProductVersion = "1.0";
-+    struct Attempt {
-+        const char *name;
-+        const EOS_InitializeOptions *options;
-+    };
-+    const Attempt attempts[] = {
-+        {"header layout", &io},
-+        {"android options", nullptr},  // filled below: io + SystemInitializeOptions = &aio
-+        {"legacy layout", (const EOS_InitializeOptions *)&legacy},
-+    };
-+    for (int i = 0; i < 3; i++) {
++    // This Android libEOSSDK (1.20.1.2) takes the *mobile* EOS_InitializeOptions: ProductId/SandboxId/DeploymentId
++    // first, ProductName/ProductVersion after them, then Reserved (+0x30) and SystemInitializeOptions (+0x40).
++    // EOS_Initialize is one-shot per process - it flips a global "configured" flag even when it fails, and every later
++    // call then answers EOS_AlreadyConfigured - so the order of these attempts is what matters, and each one is followed
++    // by an EOS_Shutdown that clears that flag again.
++    ElAndroidInitOptions aio1{};
++    aio1.ApiVersion = 1;
++    aio1.Reserved = ElAndroidJavaVm();
++    ElMobileInitOptions mobile{};
++    mobile.ApiVersion = EOS_INITIALIZE_API_LATEST;
++    mobile.ProductId = pid.c_str();
++    mobile.SandboxId = sid.c_str();
++    mobile.DeploymentId = did.c_str();
++    mobile.ProductName = "enderlink";
++    mobile.ProductVersion = "1.0";
++    Log("EOS sdk version: %s", EosVersion());
++    for (int i = 0; i < 4; i++) {
++        const char *name = "mobile, no system options";
 +        EOS_InitializeOptions options = io;
-+        options.SystemInitializeOptions = i == 1 ? &aio : nullptr;
-+        const EOS_InitializeOptions *use = i == 2 ? (const EOS_InitializeOptions *)&legacy : &options;
-+        (void)attempts;
-+        const char *name = i == 0 ? "header layout" : i == 1 ? "android options" : "legacy layout";
-+        EOS_EResult r = EOS_Initialize(use);
++        void *use = &options;
++        if (i == 0) {
++            use = &mobile;
++        } else if (i == 1) {
++            mobile.SystemInitializeOptions = &aio1;
++            use = &mobile;
++            name = "mobile + android options";
++        } else if (i == 2) {
++            mobile.SystemInitializeOptions = nullptr;
++            options.SystemInitializeOptions = &aio1;
++            name = "header + android options";
++        } else {
++            name = "header, no system options";
++        }
++        EOS_EResult r = EOS_Initialize((const EOS_InitializeOptions *)use);
 +        Log("EOS_Initialize (%s) -> %s", name, EOS_EResult_ToString(r));
-+        if (r != EOS_Success && r != EOS_AlreadyConfigured) continue;
-+        g_plat = EOS_Platform_Create(&po);
-+        Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
-+        if (g_plat) break;
-+        EOS_Shutdown();
++        if (r == EOS_Success || r == EOS_AlreadyConfigured) {
++            g_plat = EOS_Platform_Create(&po);
++            Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
++            if (g_plat) break;
++        }
++        if (i != 3) {
++            EOS_EResult sd = EOS_Shutdown();
++            Log("EOS_Shutdown (%s) -> %s", name, EOS_EResult_ToString(sd));
++        }
 +    }
 +#else
 +    EOS_EResult r = EOS_Initialize(&io);
