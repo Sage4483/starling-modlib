@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..42564b3
+index 0000000..4c086e4
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,487 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47769,9 +47769,13 @@ index 0000000..42564b3
 +extern "C" void *ElAndroidJniEnv();
 +extern "C" void *ElAndroidActivity();
 +struct ElAndroidInitOptions {
-+    int32_t ApiVersion;
-+    void *Reserved;
-+    void *OptionalInternalInitializeOptions;
++    int32_t ApiVersion;   // 1: Reserved carries the JavaVM; 2: Reserved must be null
++    void *Reserved;       // the game's JavaVM
++    // The SDK reads two optional NUL-terminated strings here (they end up as std::wstring globals); null is legal and
++    // makes the SDK use the JavaVM it already stored, but the fields must exist - reading past a 3-field struct is
++    // what segfaulted EOS_Initialize in #198 (addr=0x5).
++    const char *PrivatePath;
++    const char *ExternalPath;
 +};
 +// EOS_Android_InitializeOptionsInternal: the SDK stores these and refuses to initialize without a JavaVM
 +// (EOS_Android_JavaVMNotStored). The game hands them over with el_set_android.
@@ -47930,78 +47934,33 @@ index 0000000..42564b3
 +    // EOS's own error lines go to bridge.log before anything is created, so a failed create explains itself.
 +    EOS_Logging_SetCallback(OnEosLog);
 +    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
-+    // Layout attempts, in order of likelihood. Each one is wrapped in the SIGSEGV guard: a wrong layout makes the SDK
-+    // dereference garbage inside EOS_Initialize, which killed the process in #195 (#196) and #197 (# header+android),
-+    // and every crash cost a 20-minute rebuild. With the guard, one build tests all of them and the log says which.
-+    ElAndroidInitOptions aio1{};
-+    aio1.ApiVersion = 1;
-+    aio1.Reserved = ElAndroidJavaVm();
-+    ElAndroidInternalOptions aint{};
-+    aint.ApiVersion = 1;
-+    aint.JavaVM = ElAndroidJavaVm();
-+    aint.JNIEnv = g_pumpEnv;
-+    aint.Activity = ElAndroidActivity();
-+    ElAndroidInitOptions aio2{};
-+    aio2.ApiVersion = 2;
-+    aio2.OptionalInternalInitializeOptions = &aint;
-+    // pre-1.16 layout: ProductId/SandboxId/DeploymentId in the first three pointer slots
-+    struct LegacyOptions {
-+        int32_t ApiVersion;
-+        const char *ProductId;
-+        const char *SandboxId;
-+        const char *DeploymentId;
-+        const char *ProductName;
-+        const char *ProductVersion;
-+        void *Reserved;
-+        void *SystemInitializeOptions;
-+        void *OverrideThreadAffinity;
-+    } legacy{};
-+    legacy.ApiVersion = EOS_INITIALIZE_API_LATEST;
-+    legacy.ProductId = pid.c_str();
-+    legacy.SandboxId = sid.c_str();
-+    legacy.DeploymentId = did.c_str();
-+    legacy.ProductName = "enderlink";
-+    legacy.ProductVersion = "1.0";
-+    legacy.SystemInitializeOptions = &aio1;
-+
-+    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;  // EOS_UnexpectedError, used only as a "no result yet" seed
-+    for (int i = 0; i < 4 && !g_plat; i++) {
-+        const char *name = "header + android v1";
-+        const EOS_InitializeOptions *use = &io;
-+        switch (i) {
-+        case 1:
-+            io.SystemInitializeOptions = &aio2;
-+            name = "header + android v2";
-+            break;
-+        case 2:
-+            io.SystemInitializeOptions = nullptr;
-+            name = "header only";
-+            break;
-+        case 3:
-+            use = (const EOS_InitializeOptions *)&legacy;
-+            name = "legacy + android v1";
-+            break;
-+        default:
-+            io.SystemInitializeOptions = &aio1;
-+            break;
-+        }
-+        LogFile("EOS: variant %d (%s) io api=%d name=%p ver=%p sys=%p", i, name, (int)use->ApiVersion,
-+                (const void *)use->ProductName, (const void *)use->ProductVersion,
-+                (const void *)use->SystemInitializeOptions);
-+        if (sigsetjmp(g_guard, 1) == 0) {
-+            g_guardArmed = 1;
-+            r = EOS_Initialize(use);
-+            g_guardArmed = 0;
-+        } else {
-+            Log("EOS_Initialize (%s) crashed", name);
-+            continue;
-+        }
-+        Log("EOS_Initialize (%s) -> %s", name, EOS_EResult_ToString(r));
-+        if (r != EOS_Success && r != EOS_AlreadyConfigured) continue;
-+        LogFile("EOS: calling EOS_Platform_Create (%s)", name);
++    // The android block this SDK actually reads is {ApiVersion, JavaVM, path, path} - verifiable in the validator called
++    // from EOS_Initialize: ApiVersion must be 1 or 2, for v1 [block+8] must equal the JavaVM stored by JNI_OnLoad, and
++    // [block+0x10] / [block+0x18] are strlen'd as two optional paths. Everything else in earlier builds fed it garbage.
++    // One attempt only: EOS_Initialize sets its global "configured" flag even when it crashes/fails, so a second call in
++    // the same process just answers EOS_AlreadyConfigured.
++    ElAndroidInitOptions aio{};
++    aio.ApiVersion = 1;
++    aio.Reserved = ElAndroidJavaVm();
++    io.SystemInitializeOptions = &aio;
++    LogFile("EOS: io api=%d name=%p ver=%p sys=%p; android api=%d vm=%p path1=null path2=null", (int)io.ApiVersion,
++            (const void *)io.ProductName, (const void *)io.ProductVersion, io.SystemInitializeOptions,
++            (int)aio.ApiVersion, aio.Reserved);
++    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        r = EOS_Initialize(&io);
++        g_guardArmed = 0;
++    } else {
++        Log("EOS_Initialize crashed (see the guarded-call line above)");
++        g_loginError = "EOS init crashed";
++        return false;
++    }
++    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
++    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
++        LogFile("EOS: calling EOS_Platform_Create");
 +        g_plat = EOS_Platform_Create(&po);
-+        Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
-+        if (!g_plat) break;  // the SDK is configured now; a fresh layout needs a fresh process
++        Log("EOS_Platform_Create -> %s", g_plat ? "ok" : "null");
 +    }
 +#else
 +    EOS_EResult r = EOS_Initialize(&io);
