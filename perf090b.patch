@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..668ea79
+index 0000000..fe9b8ab
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,863 @@
+@@ -0,0 +1,874 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48325,6 +48325,16 @@ index 0000000..668ea79
 +    return at[0] == 0x1f && at[1] == 0x20 && at[2] == 0x03 && at[3] == 0xd5;
 +}
 +
++// The android block validator answers 0x7fffffff on this build even for a well formed block (its last step initialises
++// the Java class handle and that is what fails), and Initialize returns that value unchanged. The packaging step drops
++// the branch, so the call's own work still runs and only its verdict is ignored.
++static bool BlockResultPatch() {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return false;
++    auto at = (const unsigned char *)((uintptr_t)info.dli_fbase + 0x9075f0);
++    return at[0] == 0x1f && at[1] == 0x20 && at[2] == 0x03 && at[3] == 0xd5;
++}
++
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
 +// in the SDK's module table, the next runs the platform lazy-init. Both must return true, so naming each result turns
 +// the opaque code into "which one said no" - the SDK's own log stays silent until Initialize has succeeded.
@@ -48452,10 +48462,11 @@ index 0000000..668ea79
 +            (const void *)io.ProductName, (const void *)io.ProductVersion, io.SystemInitializeOptions,
 +            (int)aio.ApiVersion, aio.Reserved, aio.PrivatePath ? aio.PrivatePath : "null",
 +            aio.ExternalPath ? aio.ExternalPath : "null");
-+    LogFile("EOS: crypto gate %s, lazy-init check %s",
++    LogFile("EOS: crypto gate %s, lazy-init check %s, block result %s",
 +            CryptoGatePatched() ? "patched (PlatformCrypto is absent on Android)"
 +                                : "NOT patched (this APK carries an unpatched SDK)",
-+            LazyCheckPatch() ? "ignored" : "NOT ignored");
++            LazyCheckPatch() ? "ignored" : "NOT ignored",
++            BlockResultPatch() ? "ignored" : "NOT ignored");
 +    ProbeAndroidBlock("pre", &aio);
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
@@ -49465,10 +49476,10 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/enderlink/patch_eos_crypto.py b/packaging/android/enderlink/patch_eos_crypto.py
 new file mode 100644
-index 0000000..82d79a0
+index 0000000..c3ae40e
 --- /dev/null
 +++ b/packaging/android/enderlink/patch_eos_crypto.py
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,89 @@
 +#!/usr/bin/env python3
 +"""Let `EOS_Initialize` start on Android without the SDK's own "PlatformCrypto" module.
 +
@@ -49499,6 +49510,15 @@ index 0000000..82d79a0
 +LAZY_TBZ_VADDR = 0x907604
 +LAZY_TBZ_ORIGINAL = bytes.fromhex("60000036")  # tbz w0, #0x0, 0x907610
 +LAZY_TBZ_PATCHED = bytes.fromhex("1f2003d5")  # nop
++
++# Before those two checks Initialize runs the android block validator (0xc7e41c) and returns its code as its own result.
++# On this build that call ends by initialising the Java half's class handle (0xc7e048) and answers 0x7fffffff - the value
++# every build has reported as EOS_UnexpectedError - even though the block itself is well formed (ApiVersion 2, JavaVM
++# stored, two real paths). The validator's own work has already run by then, so the result is not allowed to end the
++# call: the Java half's own error, if any, has to show up where it is actually used, with its exception logged.
++BLOCK_RESULT_CBNZ_VADDR = 0x9075F0
++BLOCK_RESULT_CBNZ_ORIGINAL = bytes.fromhex("20010035")  # cbnz w0, 0x907614
++BLOCK_RESULT_CBNZ_PATCHED = bytes.fromhex("1f2003d5")  # nop
 +
 +
 +def file_offset(data: bytes, vaddr: int) -> int:
@@ -49537,8 +49557,14 @@ index 0000000..82d79a0
 +        if data[at2 : at2 + len(LAZY_TBZ_ORIGINAL)] != LAZY_TBZ_ORIGINAL:
 +            raise SystemExit(f"patch_eos_crypto: {path} at {at2:#x} is not the lazy-init check")
 +        data[at2 : at2 + len(LAZY_TBZ_PATCHED)] = LAZY_TBZ_PATCHED
++    at3 = file_offset(data, BLOCK_RESULT_CBNZ_VADDR)
++    if data[at3 : at3 + len(BLOCK_RESULT_CBNZ_PATCHED)] != BLOCK_RESULT_CBNZ_PATCHED:
++        if data[at3 : at3 + len(BLOCK_RESULT_CBNZ_ORIGINAL)] != BLOCK_RESULT_CBNZ_ORIGINAL:
++            raise SystemExit(f"patch_eos_crypto: {path} at {at3:#x} is not the block-validator result branch")
++        data[at3 : at3 + len(BLOCK_RESULT_CBNZ_PATCHED)] = BLOCK_RESULT_CBNZ_PATCHED
 +    open(path, "wb").write(data)
-+    print(f"patch_eos_crypto: {path} gate at {GATE_VADDR:#x} now returns true, lazy check at {LAZY_TBZ_VADDR:#x} ignored")
++    print(f"patch_eos_crypto: {path}: gate {GATE_VADDR:#x} true, lazy check {LAZY_TBZ_VADDR:#x} and "
++          f"block result {BLOCK_RESULT_CBNZ_VADDR:#x} ignored")
 +
 +
 +if __name__ == "__main__":
