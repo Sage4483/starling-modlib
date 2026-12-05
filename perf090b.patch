@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..fe9b8ab
+index 0000000..7e6edb9
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,874 @@
+@@ -0,0 +1,898 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47993,6 +47993,7 @@ index 0000000..fe9b8ab
 +}
 +
 +#include <csignal>
++#include <cstring>
 +#include <csetjmp>
 +#include <fcntl.h>
 +#include <unistd.h>
@@ -48004,13 +48005,36 @@ index 0000000..fe9b8ab
 +// can try several initialization layouts in the same session instead of one crash per 20-minute build.
 +static sigjmp_buf g_guard;
 +static volatile sig_atomic_t g_guardArmed = 0;
++// Where the fault actually happened, expressed inside the module that owns it: an offset into libEOSSDK.so can be read
++// straight against the disassembly, which a bare runtime pointer cannot.
++static void DescribeFault(void *pc, char *dst, size_t cap) {
++    dst[0] = 0;
++    if (!pc) return;
++    Dl_info info{};
++    if (!dladdr(pc, &info) || !info.dli_fname) {
++        snprintf(dst, cap, "pc=%p", pc);
++        return;
++    }
++    const char *slash = strrchr(info.dli_fname, '/');
++    snprintf(dst, cap, "pc=%p %s+0x%llx", pc, slash ? slash + 1 : info.dli_fname,
++             (unsigned long long)((uintptr_t)pc - (uintptr_t)info.dli_fbase));
++}
++
 +static void CrashHandler(int sig, siginfo_t *info, void *ctx) {
-+    (void)ctx;
++    char where[192];
++    void *pc = nullptr;
++    void *lr = nullptr;
++    if (ctx) {
++        auto *uc = (ucontext_t *)ctx;
++        pc = (void *)uc->uc_mcontext.pc;
++        lr = (void *)uc->uc_mcontext.regs[30];
++    }
++    DescribeFault(pc, where, sizeof where);
 +    if (g_guardArmed) {
 +        g_guardArmed = 0;
-+        char buf[160];
-+        int n = snprintf(buf, sizeof buf, "*** guarded call crashed: signal %d addr=%p ***\n", sig,
-+                         info ? info->si_addr : nullptr);
++        char buf[320];
++        int n = snprintf(buf, sizeof buf, "*** guarded call crashed: signal %d addr=%p %s lr=%p ***\n", sig,
++                         info ? info->si_addr : nullptr, where, lr);
 +        int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
 +        if (fd >= 0) {
 +            ssize_t w = write(fd, buf, (size_t)n);
@@ -48019,9 +48043,9 @@ index 0000000..fe9b8ab
 +        }
 +        siglongjmp(g_guard, 1);
 +    }
-+    char buf[256];
-+    int n = snprintf(buf, sizeof buf, "*** CRASH signal %d addr=%p ***\n", sig,
-+                     info ? info->si_addr : nullptr);
++    char buf[320];
++    int n = snprintf(buf, sizeof buf, "*** CRASH signal %d addr=%p %s lr=%p ***\n", sig,
++                     info ? info->si_addr : nullptr, where, lr);
 +    int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
 +    if (fd >= 0) {
 +        ssize_t w = write(fd, buf, (size_t)n);
@@ -49569,6 +49593,229 @@ index 0000000..c3ae40e
 +
 +if __name__ == "__main__":
 +    main()
+diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSLog.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSLog.java
+new file mode 100644
+index 0000000..384ea33
+--- /dev/null
++++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSLog.java
+@@ -0,0 +1,49 @@
++package com.epicgames.mobile.eossdk;
++
++/**
++ * The logging half of the Java side, reproduced from the 1.17 AAR so the 1.20.1 library finds every class and field it
++ * resolves during EOS_Initialize. The library only needs these to exist and to answer: the overlay and the browser
++ * login are unused in this build (EOS_PF_DISABLE_OVERLAY, Connect login over the tunnel), so nothing here does more
++ * than forward to android.util.Log.
++ */
++public final class EOSLog {
++    public enum Level {
++        FATAL, ERROR, WARNING, DISPLAY, LOG, VERBOSE, VERY_VERBOSE
++    }
++
++    public enum Category {
++        EOS, EOS_INTERNAL, OVERLAY, OVERLAY_INTERNAL
++    }
++
++    public static final int EOS_REDACT_MIN_LEN = 6;
++    public static final int EOS_REDACT_MIN_KEEP_LEN = 4;
++    public static final int EOS_REDACT_EXP_KEEP_LEN = 8;
++
++    public static final EOSLogger Eos = new EOSLogger(Category.EOS);
++    public static final EOSLogger EosInternal = new EOSLogger(Category.EOS_INTERNAL);
++    public static final EOSLogger Overlay = new EOSLogger(Category.OVERLAY);
++    public static final EOSLogger OverlayInternal = new EOSLogger(Category.OVERLAY_INTERNAL);
++
++    private EOSLog() {
++    }
++
++    public static boolean IsIncludeRedactEnabled() {
++        return false;
++    }
++
++    public static Boolean ShouldRedact() {
++        return Boolean.FALSE;
++    }
++
++    public static String Redact(String value) {
++        return value;
++    }
++
++    public static String RedactInt(long value) {
++        return Long.toString(value);
++    }
++
++    public static String RedactMid(String value) {
++        return value;
++    }
++}
+diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSLogger.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSLogger.java
+new file mode 100644
+index 0000000..ce72ce7
+--- /dev/null
++++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSLogger.java
+@@ -0,0 +1,91 @@
++package com.epicgames.mobile.eossdk;
++
++import android.util.Log;
++
++/** See EOSLog: a plain android.util.Log forwarder, kept to the shapes the native half looks up. */
++public final class EOSLogger {
++    public static final String LOG_TAG = "EOSSDK";
++
++    public final EOSLog.Category Category;
++    public boolean AllowOSLoggingFallback = true;
++
++    public EOSLogger(EOSLog.Category category) {
++        Category = category;
++    }
++
++    public boolean Log(EOSLog.Category category, EOSLog.Level level, String message) {
++        if (message == null) {
++            message = "";
++        }
++        try {
++            switch (level) {
++                case FATAL:
++                case ERROR:
++                    Log.e(LOG_TAG, "[" + GetLogCategoryString(category) + "] " + message);
++                    break;
++                case WARNING:
++                    Log.w(LOG_TAG, "[" + GetLogCategoryString(category) + "] " + message);
++                    break;
++                case DISPLAY:
++                case LOG:
++                case VERBOSE:
++                case VERY_VERBOSE:
++                default:
++                    Log.i(LOG_TAG, "[" + GetLogCategoryString(category) + "] " + message);
++                    break;
++            }
++            return true;
++        } catch (Throwable t) {
++            return false;
++        }
++    }
++
++    public void Log(EOSLog.Level level, String message) {
++        Log(Category, level, message);
++    }
++
++    public void Fatal(String message) {
++        Log(EOSLog.Level.FATAL, message);
++    }
++
++    public void Error(String message) {
++        Log(EOSLog.Level.ERROR, message);
++    }
++
++    public void Warning(String message) {
++        Log(EOSLog.Level.WARNING, message);
++    }
++
++    public void Display(String message) {
++        Log(EOSLog.Level.DISPLAY, message);
++    }
++
++    public void Log(String message) {
++        Log(EOSLog.Level.LOG, message);
++    }
++
++    public void Verbose(String message) {
++        Log(EOSLog.Level.VERBOSE, message);
++    }
++
++    public void VeryVerbose(String message) {
++        Log(EOSLog.Level.VERY_VERBOSE, message);
++    }
++
++    public static String GetLogCategoryString(EOSLog.Category category) {
++        if (category == null) {
++            return "EOS";
++        }
++        switch (category) {
++            case EOS_INTERNAL:
++                return "EOS_INTERNAL";
++            case OVERLAY:
++                return "OVERLAY";
++            case OVERLAY_INTERNAL:
++                return "OVERLAY_INTERNAL";
++            case EOS:
++            default:
++                return "EOS";
++        }
++    }
++}
+diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSOverlay.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSOverlay.java
+new file mode 100644
+index 0000000..f4a8215
+--- /dev/null
++++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSOverlay.java
+@@ -0,0 +1,34 @@
++package com.epicgames.mobile.eossdk;
++
++/**
++ * The overlay is not used in this build; the class exists with the enum the native half resolves, and every entry point
++ * answers "nothing to show" instead of starting a WebView.
++ */
++public final class EOSOverlay {
++    public enum BrowserStatus {
++        BEGIN_LOAD, END_LOAD, LOAD_ERROR, CLOSED, CRASHED
++    }
++
++    private static BrowserStatus browserStatus = BrowserStatus.CLOSED;
++
++    private EOSOverlay() {
++    }
++
++    public static BrowserStatus GetBrowserStatus() {
++        return browserStatus;
++    }
++
++    public static void SetBrowserStatus(BrowserStatus status) {
++        browserStatus = status;
++    }
++
++    public static void Close() {
++        browserStatus = BrowserStatus.CLOSED;
++    }
++
++    public static void Show(String url) {
++    }
++
++    public static void UpdateSettings(EOSOverlayWebviewDisplaySettings settings) {
++    }
++}
+diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSOverlayWebviewDisplaySettings.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSOverlayWebviewDisplaySettings.java
+new file mode 100644
+index 0000000..5abd4ca
+--- /dev/null
++++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSOverlayWebviewDisplaySettings.java
+@@ -0,0 +1,25 @@
++package com.epicgames.mobile.eossdk;
++
++/** Plain data holder: the native half resolves this class and these fields while initializing. */
++public class EOSOverlayWebviewDisplaySettings {
++    public int ZIndex;
++    public boolean bHasCloseButton;
++    public boolean bHasDarkenedBackground;
++    public boolean bIsVisible;
++    public boolean bEnableExclusiveInputMode;
++    public boolean bHitBox;
++    public float HitBoxX;
++    public float HitBoxY;
++    public float HitBoxWidth;
++    public float HitBoxHeight;
++    public boolean bUseSafeArea;
++
++    public EOSOverlayWebviewDisplaySettings() {
++    }
++
++    @Override
++    public String toString() {
++        return "EOSOverlayWebviewDisplaySettings{ZIndex=" + ZIndex + ", bIsVisible=" + bIsVisible
++                + ", HitBox=" + HitBoxX + "," + HitBoxY + "," + HitBoxWidth + "," + HitBoxHeight + "}";
++    }
++}
 diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
 new file mode 100644
 index 0000000..415f708
