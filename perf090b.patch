@@ -47791,10 +47791,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..baa665b
+index 0000000..51d73a3
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,689 @@
+@@ -0,0 +1,755 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48059,6 +48059,60 @@ index 0000000..baa665b
 +    LogFile("EOS java state: activity loader loadClass(EOSSDK) -> %p%s", (void *)found, threw ? " (threw)" : "");
 +}
 +
++// Calls a no-argument static String method on the EOS Java half; "" means it threw or is missing (both logged).
++static std::string CallEosSdkString(const char *method) {
++    JNIEnv *env = g_pumpEnv;
++    if (!env) return "";
++    jclass cls = env->FindClass("com/epicgames/mobile/eossdk/EOSSDK");
++    if (!cls) {
++        LogFile("EOS java: %s - class missing: %s", method, DescribePendingException(env).c_str());
++        return "";
++    }
++    jmethodID mid = env->GetStaticMethodID(cls, method, "()Ljava/lang/String;");
++    if (!mid) {
++        LogFile("EOS java: %s - no such method: %s", method, DescribePendingException(env).c_str());
++        return "";
++    }
++    auto str = (jstring)env->CallStaticObjectMethod(cls, mid);
++    if (env->ExceptionCheck()) {
++        LogFile("EOS java: %s threw: %s", method, DescribePendingException(env).c_str());
++        return "";
++    }
++    if (!str) return "";
++    const char *utf = env->GetStringUTFChars(str, nullptr);
++    std::string out = utf ? utf : "";
++    if (utf) env->ReleaseStringUTFChars(str, utf);
++    env->DeleteLocalRef(str);
++    return out;
++}
++
++// Dumps what the SDK's Java half was asked for during Initialize. EOS's own log stays silent until Initialize
++// succeeds, so on failure this trace is the only evidence of whether Java ran at all.
++static void DumpJavaTrace() {
++    std::string trace = CallEosSdkString("flushTrace");
++    LogFile("EOS java calls: %s", trace.empty() ? "(none)" : trace.c_str());
++}
++
++// 0x1079618 in this arm64 build is the table lookup EOS_Initialize's tail performs for "PlatformCrypto" (same table,
++// same key, see 0x907ea0). Answering null before Initialize means the module was never registered at load time, so the
++// gate can never pass no matter what the Java side does - that is a build/registration problem, not a bridge one.
++static void ProbeCryptoRegistry(const char *tag) {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
++    auto base = (uintptr_t)info.dli_fbase;
++    auto find = (void *(*)(const char *))(base + 0x1079618);
++    void *hit = nullptr;
++    if (sigsetjmp(g_guard, 1) == 0) {
++        g_guardArmed = 1;
++        hit = find("PlatformCrypto");
++        g_guardArmed = 0;
++    } else {
++        Log("EOS: PlatformCrypto lookup crashed (%s)", tag);
++        return;
++    }
++    LogFile("EOS: PlatformCrypto in table at %s -> %p", tag, hit);
++}
++
 +// EOS_Initialize can answer EOS_UnexpectedError only through two self-checks in its tail: one looks "PlatformCrypto" up
 +// in the SDK's module table, the next runs the platform lazy-init. Both must return true, so naming each result turns
 +// the opaque code into "which one said no" - the SDK's own log stays silent until Initialize has succeeded.
@@ -48172,10 +48226,18 @@ index 0000000..baa665b
 +    ElAndroidInitOptions aio{};
 +    aio.ApiVersion = 1;
 +    aio.Reserved = ElAndroidJavaVm();
++    // The block's two trailing fields are optional paths; the SDK turns them into globals before it validates the rest.
++    // Feeding the app's own directories costs nothing and is the one layout detail an embedded client usually omits.
++    std::string privatePath = CallEosSdkString("getPrivatePath");
++    std::string externalPath = CallEosSdkString("getExternalPath");
++    aio.PrivatePath = privatePath.empty() ? nullptr : privatePath.c_str();
++    aio.ExternalPath = externalPath.empty() ? nullptr : externalPath.c_str();
 +    io.SystemInitializeOptions = &aio;
-+    LogFile("EOS: io api=%d name=%p ver=%p sys=%p; android api=%d vm=%p path1=null path2=null", (int)io.ApiVersion,
++    LogFile("EOS: io api=%d name=%p ver=%p sys=%p; android api=%d vm=%p path1=%s path2=%s", (int)io.ApiVersion,
 +            (const void *)io.ProductName, (const void *)io.ProductVersion, io.SystemInitializeOptions,
-+            (int)aio.ApiVersion, aio.Reserved);
++            (int)aio.ApiVersion, aio.Reserved, aio.PrivatePath ? aio.PrivatePath : "null",
++            aio.ExternalPath ? aio.ExternalPath : "null");
++    ProbeCryptoRegistry("before Initialize");
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
@@ -48187,7 +48249,11 @@ index 0000000..baa665b
 +        return false;
 +    }
 +    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
-+    if (r != EOS_Success && r != EOS_AlreadyConfigured) ProbeInitGates();
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
++        DumpJavaTrace();
++        ProbeCryptoRegistry("after Initialize");
++        ProbeInitGates();
++    }
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
 +        // Only now is the logging system alive; every earlier build configured it before Initialize and got
 +        // EOS_UnexpectedError every single time.
@@ -49178,10 +49244,10 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
 new file mode 100644
-index 0000000..b13c31b
+index 0000000..415f708
 --- /dev/null
 +++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,231 @@
 +package com.epicgames.mobile.eossdk;
 +
 +import android.app.Activity;
@@ -49191,6 +49257,8 @@ index 0000000..b13c31b
 +import android.content.pm.PackageManager;
 +import android.os.Build;
 +import android.os.Bundle;
++
++import java.io.File;
 +
 +/**
 + * The Java half libEOSSDK.so expects to find, written to match the 1.20.1 binary in this package.
@@ -49204,8 +49272,14 @@ index 0000000..b13c31b
 + * Initialize answers EOS_UnexpectedError. These methods are the same list, implemented with the platform API only:
 + * the overlay and the browser-based login are unused here (EOS_PF_DISABLE_OVERLAY, and the tunnel logs in through
 + * Connect directly), so the URL and keychain entry points answer harmlessly.
++ *
++ * <p>Every entry point appends its name to TRACE. The SDK keeps its own log silent until Initialize succeeds, so when
++ * it fails the bridge pulls this trace into bridge.log: it shows which half of the SDK reached Java and what it asked
++ * for, which is the only visible difference between "Java answered wrong" and "Java was never used".
 + */
 +public final class EOSSDK {
++    private static final StringBuilder TRACE = new StringBuilder();
++
 +    private static Activity mActivity;
 +    private static Context mContext;
 +    private static String eosUserAgent = "";
@@ -49214,35 +49288,92 @@ index 0000000..b13c31b
 +    private EOSSDK() {
 +    }
 +
++    private static void trace(String call) {
++        if (TRACE.length() < 4096) {
++            TRACE.append(call).append(';');
++        }
++    }
++
++    /** Hands the call trace to the bridge and starts a fresh one. */
++    public static String flushTrace() {
++        String out = TRACE.toString();
++        TRACE.setLength(0);
++        return out;
++    }
++
++    private static Context context() {
++        Context context = mContext;
++        if (context == null && mActivity != null) {
++            context = mActivity.getApplicationContext();
++        }
++        return context;
++    }
++
++    /** The two paths the Android initialize block can carry: the library stores them as globals before Initialize. */
++    public static String getPrivatePath() {
++        trace("getPrivatePath");
++        Context context = context();
++        if (context == null) {
++            return "";
++        }
++        try {
++            File dir = context.getFilesDir();
++            return dir == null ? "" : dir.getAbsolutePath();
++        } catch (Throwable t) {
++            return "";
++        }
++    }
++
++    public static String getExternalPath() {
++        trace("getExternalPath");
++        Context context = context();
++        if (context == null) {
++            return "";
++        }
++        try {
++            File dir = context.getExternalFilesDir(null);
++            return dir == null ? "" : dir.getAbsolutePath();
++        } catch (Throwable t) {
++            return "";
++        }
++    }
++
 +    /** Stores the Activity the library keeps: GetActivity()/GetApplicationContext() read these fields. */
 +    public static void init(Activity activity) {
++        trace("init");
 +        mActivity = activity;
 +        mContext = activity != null ? activity.getApplicationContext() : null;
 +    }
 +
 +    public static Activity GetActivity() {
++        trace("GetActivity");
 +        return mActivity;
 +    }
 +
 +    public static Context GetApplicationContext() {
++        trace("GetApplicationContext");
 +        return mContext;
 +    }
 +
 +    public static void setUserAgent(String userAgent) {
++        trace("setUserAgent");
 +        eosUserAgent = userAgent == null ? "" : userAgent;
 +    }
 +
 +    /** Unused: the overlay is disabled for this build, so nothing opens a custom tab. */
 +    public static long PrewarmURL(String url) {
++        trace("PrewarmURL");
 +        return 0L;
 +    }
 +
 +    /** Unused for the same reason. */
 +    public static long LaunchURL(String url) {
++        trace("LaunchURL");
 +        return 0L;
 +    }
 +
 +    public static int getDeviceOrientation() {
++        trace("getDeviceOrientation");
 +        Context context = mContext;
 +        if (context == null) {
 +            return 0;
@@ -49251,15 +49382,18 @@ index 0000000..b13c31b
 +    }
 +
 +    public static String GetOSVersion() {
++        trace("GetOSVersion");
 +        return Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE;
 +    }
 +
 +    public static String GetSalesMarketIdentifier() {
++        trace("GetSalesMarketIdentifier");
 +        return "";
 +    }
 +
 +    /** The library's keychain (cached login data): plain preferences are enough for a session we own. */
 +    public static String Keychain_ReadValue(String key) {
++        trace("Keychain_ReadValue");
 +        try {
 +            SharedPreferences preferences = keychain();
 +            return preferences == null ? null : preferences.getString(key, null);
@@ -49269,6 +49403,7 @@ index 0000000..b13c31b
 +    }
 +
 +    public static boolean Keychain_WriteValue(String key, String value) {
++        trace("Keychain_WriteValue");
 +        try {
 +            SharedPreferences preferences = keychain();
 +            if (preferences == null) {
@@ -49288,10 +49423,12 @@ index 0000000..b13c31b
 +
 +    /** The library asks this before accepting the product/sandbox/deployment ids; nothing to reject here. */
 +    public static boolean verifyPlatformsOptions(String options) {
++        trace("verifyPlatformsOptions");
 +        return true;
 +    }
 +
 +    public static int GetMetaDataInt(String name) {
++        trace("GetMetaDataInt");
 +        Bundle data = metaData();
 +        if (data == null) {
 +            return 0;
@@ -49304,6 +49441,7 @@ index 0000000..b13c31b
 +    }
 +
 +    public static String GetMetaDataString(String name) {
++        trace("GetMetaDataString");
 +        Bundle data = metaData();
 +        if (data == null) {
 +            return null;
@@ -49319,10 +49457,7 @@ index 0000000..b13c31b
 +        if (mSharedPreferences != null) {
 +            return mSharedPreferences;
 +        }
-+        Context context = mContext;
-+        if (context == null && mActivity != null) {
-+            context = mActivity.getApplicationContext();
-+        }
++        Context context = context();
 +        if (context == null) {
 +            return null;
 +        }
@@ -49331,10 +49466,7 @@ index 0000000..b13c31b
 +    }
 +
 +    private static Bundle metaData() {
-+        Context context = mContext;
-+        if (context == null && mActivity != null) {
-+            context = mActivity.getApplicationContext();
-+        }
++        Context context = context();
 +        if (context == null) {
 +            return null;
 +        }
