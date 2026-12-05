@@ -47744,10 +47744,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..473b965
+index 0000000..10292df
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,474 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -47930,49 +47930,24 @@ index 0000000..473b965
 +    // EOS's own error lines go to bridge.log before anything is created, so a failed create explains itself.
 +    EOS_Logging_SetCallback(OnEosLog);
 +    EOS_Logging_SetLogLevel(EOS_ELogCategory::EOS_LC_ALL_CATEGORIES, EOS_ELogLevel::EOS_LOG_Warning);
-+    // This Android libEOSSDK (1.20.1.2) takes the *mobile* EOS_InitializeOptions: ProductId/SandboxId/DeploymentId
-+    // first, ProductName/ProductVersion after them, then Reserved (+0x30) and SystemInitializeOptions (+0x40).
-+    // EOS_Initialize is one-shot per process - it flips a global "configured" flag even when it fails, and every later
-+    // call then answers EOS_AlreadyConfigured - so the order of these attempts is what matters, and each one is followed
-+    // by an EOS_Shutdown that clears that flag again.
++    // The documented Android recipe, and the only combination that has never crashed here: the normal (desktop)
++    // EOS_InitializeOptions layout, with SystemInitializeOptions pointing at the android block that carries the
++    // JavaVM. Anything else - the mobile-style layout with ProductId/SandboxId/DeploymentId up front, or no android
++    // block at all - lands EOS in UnexpectedError or segfaults inside EOS_Initialize (#195, #196).
++    // One shot only: EOS_Initialize flips a global "configured" flag even when it fails, so a second attempt in the
++    // same process can only ever answer EOS_AlreadyConfigured (that is what happened in #193/#194).
 +    ElAndroidInitOptions aio1{};
 +    aio1.ApiVersion = 1;
 +    aio1.Reserved = ElAndroidJavaVm();
-+    ElMobileInitOptions mobile{};
-+    mobile.ApiVersion = EOS_INITIALIZE_API_LATEST;
-+    mobile.ProductId = pid.c_str();
-+    mobile.SandboxId = sid.c_str();
-+    mobile.DeploymentId = did.c_str();
-+    mobile.ProductName = "enderlink";
-+    mobile.ProductVersion = "1.0";
++    io.SystemInitializeOptions = &aio1;
 +    Log("EOS sdk version: %s", EosVersion());
-+    // The "mobile options block" variant is deliberately absent: the SDK strlen()s two fields inside the android
-+    // options block, and a null there segfaults the process (seen in #195).
-+    for (int i = 0; i < 3; i++) {
-+        const char *name = "mobile, no system options";
-+        EOS_InitializeOptions options = io;
-+        void *use = &options;
-+        if (i == 0) {
-+            use = &mobile;
-+        } else if (i == 1) {
-+            options.SystemInitializeOptions = &aio1;
-+            name = "header + android options";
-+        } else {
-+            name = "header, no system options";
-+        }
-+        LogFile("EOS: calling EOS_Initialize (%s)", name);
-+        EOS_EResult r = EOS_Initialize((const EOS_InitializeOptions *)use);
-+        Log("EOS_Initialize (%s) -> %s", name, EOS_EResult_ToString(r));
-+        if (r == EOS_Success || r == EOS_AlreadyConfigured) {
-+            LogFile("EOS: calling EOS_Platform_Create (%s)", name);
-+            g_plat = EOS_Platform_Create(&po);
-+            Log("EOS_Platform_Create (%s) -> %s", name, g_plat ? "ok" : "null");
-+            if (g_plat) break;
-+        }
-+        if (i != 2) {
-+            EOS_EResult sd = EOS_Shutdown();
-+            Log("EOS_Shutdown (%s) -> %s", name, EOS_EResult_ToString(sd));
-+        }
++    LogFile("EOS: calling EOS_Initialize (header + android options)");
++    EOS_EResult r = EOS_Initialize(&io);
++    Log("EOS_Initialize (header + android options) -> %s", EOS_EResult_ToString(r));
++    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
++        LogFile("EOS: calling EOS_Platform_Create");
++        g_plat = EOS_Platform_Create(&po);
++        Log("EOS_Platform_Create -> %s", g_plat ? "ok" : "null");
 +    }
 +#else
 +    EOS_EResult r = EOS_Initialize(&io);
