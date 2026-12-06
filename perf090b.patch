@@ -47014,10 +47014,9 @@ index 0000000..3edad05
 +#endif /* #ifndef RC_INVOKED */
 diff --git a/packaging/android/enderlink/native/src/bridge.h b/packaging/android/enderlink/native/src/bridge.h
 new file mode 100644
-index 0000000..7ed9bdf
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/bridge.h
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,229 @@
 +// Shared declarations of enderlink-bridge, split by area into core / tunnel / worlds / host / login / pump / main.cpp.
 +//
 +// enderlink-bridge.exe - Epic Online Services P2P <-> local TCP tunnel for Horizon (Minecraft 26.3 in Rust) worlds.
@@ -47037,7 +47036,7 @@ index 0000000..7ed9bdf
 +//
 +// Wire format (EOS P2P socket "enderlink-t", reliable ordered, one channel per TCP connection):
 +//   channel 1..127  : client -> host,   channel | 0x80 : host -> client (same tunnel)
-+//   byte 0 = 'O' open (payload: room code \n player name \n room password \n (unused) \n version) | 'D' data
++//   byte 0 = 'O' open (payload: room code \n player name \n room password \n (unused) \n version \n protocol) | 'D' data
 +//            'C' close | 'R' rejected / kicked by the host (payload: code, banned, locked, needpw, badpw, kicked, version)
 +
 +#pragma once
@@ -47089,9 +47088,10 @@ index 0000000..7ed9bdf
 +static const uint32_t kPayload = EOS_P2P_MAX_PACKET_SIZE - 1;  // 1 byte header
 +static const size_t kTunnelQueueMax = 8u << 20;                // reader waits above this
 +static const uint64_t kEosOutMax = 4u << 20;                   // stop draining above this
-+// separate from the Minecraft Java and Terraria builds (same EOS product): different socket, bucket and code hash
-+static const char *const kSocketName = "enderlink-h";
-+static const char *const kBucket = "enderlink-horizon:1";
++// shared with the Minecraft Java edition and Sunrise builds (same EOS product, same socket, bucket and code hash):
++// see kProtocol in version.h. Terraria has its own.
++static const char *const kSocketName = "enderlink";
++static const char *const kBucket = "enderlink:1";
 +// vanilla LAN discovery: found rooms are announced here so they show in Multiplayer > LAN worlds
 +static const char *const kLanGroup = "224.0.2.60";
 +static const int kLanPort = 4445;
@@ -47120,7 +47120,7 @@ index 0000000..7ed9bdf
 +
 +typedef std::pair<std::string, int> TunnelKey;  // (peer, ch | 0x80 if host side)
 +struct RemoteWorld {
-+    std::string code, source, motd, hostName, hostPuid, password, hostVersion;
++    std::string code, source, motd, hostName, hostPuid, password, hostVersion, hostProtocol;
 +    EOS_ProductUserId hostId = nullptr;
 +    bool needPw = false;
 +    SOCKET listenSock = INVALID_SOCKET;
@@ -47128,7 +47128,7 @@ index 0000000..7ed9bdf
 +    double added = 0, lastSeen = 0, nextSearch = 0;
 +    int misses = 0;
 +    bool searching = false, resolved = false, autoJoin = false;
-+    bool usable() const { return resolved && VersionCompatible(hostVersion); }  // found and compatible EnderLink version
++    bool usable() const { return resolved && Compatible(hostVersion, hostProtocol); }  // found and compatible
 +    std::atomic<bool> closed{false};
 +};
 +
@@ -47248,7 +47248,6 @@ index 0000000..7ed9bdf
 +bool StartImpl();
 diff --git a/packaging/android/enderlink/native/src/core.cpp b/packaging/android/enderlink/native/src/core.cpp
 new file mode 100644
-index 0000000..b86274f
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/core.cpp
 @@ -0,0 +1,241 @@
@@ -47428,7 +47427,7 @@ index 0000000..b86274f
 +}
 +std::string PrettyCode(const std::string &c) { return c.size() == 8 ? c.substr(0, 4) + "-" + c.substr(4) : c; }
 +std::string CodeHash(const std::string &code) {
-+    return Sha256Hex("enderlink-horizon-room:" + NormalizeCode(code)).substr(0, 32);
++    return Sha256Hex("enderlink-room:" + NormalizeCode(code)).substr(0, 32);
 +}
 +
 +std::string NewRoomCode() {
@@ -47628,10 +47627,9 @@ index 0000000..449dc75
 +}
 diff --git a/packaging/android/enderlink/native/src/host.cpp b/packaging/android/enderlink/native/src/host.cpp
 new file mode 100644
-index 0000000..ed00861
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/host.cpp
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,119 @@
 +// enderlink-bridge: host side: the world opened to LAN, the EOS lobby.
 +//
 +// The mod sends "host <port> <world name>" about once a second while the player's world is open to LAN
@@ -47668,6 +47666,7 @@ index 0000000..ed00861
 +    add("motd", motd.substr(0, 120));
 +    add("host", g_name.substr(0, 32));
 +    add("ver", kVersion);
++    add("pv", kProtocol);  // wire protocol (version.h)
 +    add("pw", g_roomPassword.empty() ? "0" : "1");  // only whether one is needed, never the password
 +    EOS_Lobby_UpdateLobbyOptions uo{};
 +    uo.ApiVersion = EOS_LOBBY_UPDATELOBBY_API_LATEST;
@@ -49204,10 +49203,9 @@ index 0000000..0d5550b
 +}
 diff --git a/packaging/android/enderlink/native/src/tunnel.cpp b/packaging/android/enderlink/native/src/tunnel.cpp
 new file mode 100644
-index 0000000..c287eba
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/tunnel.cpp
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,315 @@
 +// enderlink-bridge: P2P tunnels <-> local TCP, host-side admission checks, Login Start sniffing.
 +
 +#include "bridge.h"
@@ -49276,8 +49274,8 @@ index 0000000..c287eba
 +    for (auto &t : ts) {
 +        uint8_t channel = t->hostSide ? (uint8_t)(t->ch | 0x80) : t->ch;
 +        if (!t->hostSide && !t->openSent) {
-+            // room code, player name, room password, (unused), EnderLink version
-+            std::string open = t->code + "\n" + g_name + "\n" + t->pass + "\n\n" + kVersion;
++            // room code, player name, room password, (unused), EnderLink version, wire protocol
++            std::string open = t->code + "\n" + g_name + "\n" + t->pass + "\n\n" + kVersion + "\n" + kProtocol;
 +            SendPacket(t->peerId, channel, 'O', open.data(), (uint32_t)open.size());
 +            t->openSent = true;
 +        }
@@ -49329,6 +49327,7 @@ index 0000000..c287eba
 +    std::string name = f.size() > 1 ? f[1].substr(0, 32) : "";
 +    std::string pass = f.size() > 2 ? NormalizeCode(f[2]) : "";
 +    std::string version = f.size() > 4 ? f[4].substr(0, 16) : "";
++    std::string protocol = f.size() > 5 ? f[5].substr(0, 8) : "";  // empty = client without a protocol
 +    if (name.empty()) name = "Player " + peer.substr(0, 8);
 +    bool known = false;  // already has a tunnel open: lock doesn't apply
 +    {
@@ -49337,7 +49336,7 @@ index 0000000..c287eba
 +            if (kv.second->hostSide && kv.first.first == peer) known = true;
 +    }
 +    const char *why = !g_hosting || NormalizeCode(code) != g_roomCode ? "code"
-+                      : !VersionCompatible(version)                  ? "version"
++                      : !Compatible(version, protocol)               ? "version"
 +                      : g_banned.count(peer)                          ? "banned"
 +                      : g_locked && !known                           ? "locked"
 +                      : !g_roomPassword.empty() && pass != g_roomPassword ? (pass.empty() ? "needpw" : "badpw")
@@ -49524,10 +49523,9 @@ index 0000000..c287eba
 +}
 diff --git a/packaging/android/enderlink/native/src/version.h b/packaging/android/enderlink/native/src/version.h
 new file mode 100644
-index 0000000..538721d
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/version.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +// The EnderLink for Horizon version. Players can only play together on the same version.
 +#pragma once
 +
@@ -49535,29 +49533,31 @@ index 0000000..538721d
 +#include <string>
 +
 +// Bump this with every release (it is shown in the panel and must match the GitHub release tag).
-+// The mod (mod/src/lib.rs, VERSION) checks that the bridge it starts reports the same version.
-+// 0.1.1: the desktop build moved ahead of us and its handshake compares the string exactly, so the
-+// phone has to introduce itself as 0.1.1 or the host rejects it with reason "version".
-+inline const char *kVersion = "0.1.1";
++inline const char *kVersion = "0.2.0";
 +
-+// 0.1.0 -> 0.1.1 changed no wire format: the tunnel framing, the lobby attributes and the handshake
-+// fields are the same, so both sides can talk. Compare major.minor only on our side.
-+// An empty string means a host from before 0.1.0, which really is incompatible.
-+inline bool VersionCompatible(const std::string &other) {
++// Wire protocol between bridges: lobby attributes and tunnel packets. Two bridges with the same protocol can play
++// together whatever their EnderLink version or game: Minecraft Java edition (main branch), Sunrise (sunrise branch)
++// and Horizon (horizon branch); the game still checks its own protocol version when the player joins. Bump it on all
++// three branches at once with every incompatible change to the lobby attributes or the tunnel packets.
++inline const char *kProtocol = "1";
++
++// Older bridges (Java <= 0.4.3, Sunrise / Horizon <= 0.1.1) send no protocol: with them only the same EnderLink
++// version works. Our own 0.1.0 and 0.1.1 changed no wire format either, so compare major.minor for those.
++inline bool Compatible(const std::string &version, const std::string &protocol) {
++    if (!protocol.empty()) return protocol == kProtocol;
 +    auto parse = [](const std::string &v, int out[2]) {
 +        out[0] = out[1] = 0;
 +        return std::sscanf(v.c_str(), "%d.%d", &out[0], &out[1]) >= 1;
 +    };
 +    int a[2], b[2];
-+    if (other.empty() || !parse(other, a) || !parse(kVersion, b)) return false;
++    if (version.empty() || !parse(version, a) || !parse(kVersion, b)) return false;
 +    return a[0] == b[0] && a[1] == b[1];
 +}
 diff --git a/packaging/android/enderlink/native/src/worlds.cpp b/packaging/android/enderlink/native/src/worlds.cpp
 new file mode 100644
-index 0000000..5962f94
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/worlds.cpp
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,296 @@
 +// enderlink-bridge: client side: rooms by code, each with a local TCP listener the game connects to.
 +
 +#include "bridge.h"
@@ -49710,10 +49710,11 @@ index 0000000..5962f94
 +                    std::string motd = LobbyAttr(d, "motd"), host = LobbyAttr(d, "host");
 +                    bool needPw = LobbyAttr(d, "pw") == "1";
 +                    std::string ver = LobbyAttr(d, "ver").substr(0, 16);  // empty = host older than 0.1.0
++                    std::string pv = LobbyAttr(d, "pv").substr(0, 8);     // empty = host without a protocol
 +                    bool join = false;
 +                    {
 +                        std::lock_guard<std::mutex> lk(g_mx);
-+                        if (!w->resolved && !VersionCompatible(ver)) {
++                        if (!w->resolved && !Compatible(ver, pv)) {
 +                            Log("found room %s from %s, but it runs EnderLink %s (we run %s)", PrettyCode(w->code).c_str(),
 +                                host.c_str(), ver.empty() ? "<0.1.0" : ver.c_str(), kVersion);
 +                            std::string body = Msg("version.mismatch.toast",
