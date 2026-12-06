@@ -1040,10 +1040,10 @@ index 95054b1..f7c1ef2 100644
  pub mod block_entity_item;
 diff --git a/crates/horizon-client/src/enderlink.rs b/crates/horizon-client/src/enderlink.rs
 new file mode 100644
-index 0000000..9cdf1bf
+index 0000000..4b1bb20
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink.rs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,120 @@
 +//! EnderLink 房间号联机：Control Hub 页要显示的接口，与真正动手的那一侧分开。
 +//!
 +//! `horizon-client-lib` 不许 unsafe，而桥要通过 `dlopen` 载入；所以状态与按钮在这里（纯数据 + 函数表），
@@ -1082,6 +1082,8 @@ index 0000000..9cdf1bf
 +    pub joining: String,
 +    /// 找到房间后的 `127.0.0.1:<port>`。
 +    pub join_addr: String,
++    /// `join_addr` 每换一次加一：心跳重复报同一端口不算新事件，自动进服靠它去重。
++    pub join_serial: u64,
 +    /// 最近几行日志，最后一行最新。
 +    pub log: Vec<String>,
 +    /// 桥的工作目录（`bridge.log` 就在里面），启动后才有。
@@ -1164,10 +1166,10 @@ index 0000000..9cdf1bf
 +}
 diff --git a/crates/horizon-client/src/enderlink_native.rs b/crates/horizon-client/src/enderlink_native.rs
 new file mode 100644
-index 0000000..8965bb6
+index 0000000..948d68d
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink_native.rs
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,527 @@
 +//! Android 侧的 EnderLink：把 APK 里的 `libenderlink_bridge.so` 载起来，按桌面那套管道协议驱动它。
 +//!
 +//! 桌面上 EnderLink 模组会拉起 `enderlink-bridge.exe`，用 stdin/stdout 说话。手机上不行：EOS 的 Android
@@ -1358,9 +1360,13 @@ index 0000000..8965bb6
 +        }
 +        "J" => {
 +            let port = rest.first().cloned().unwrap_or_default();
++            let addr = format!("127.0.0.1:{port}");
 +            s.joining = "found".into();
-+            s.join_addr = format!("127.0.0.1:{port}");
-+            push_log(&mut s, &format!("room found at 127.0.0.1:{port}"));
++            if s.join_addr != addr {
++                s.join_addr = addr.clone();
++                s.join_serial = s.join_serial.wrapping_add(1);
++            }
++            push_log(&mut s, &format!("room found at {addr}"));
 +        }
 +        _ => {}
 +    }
@@ -17664,6 +17670,60 @@ index 5021a8f..cf21a14 100644
              "appleskin", "gamma", "shulker", "freecam",
          ] {
              usages.push(root.to_owned());
+diff --git a/crates/horizon-client/src/game/interface/enderlink_autojoin.rs b/crates/horizon-client/src/game/interface/enderlink_autojoin.rs
+new file mode 100644
+index 0000000..ea2cc6d
+--- /dev/null
++++ b/crates/horizon-client/src/game/interface/enderlink_autojoin.rs
+@@ -0,0 +1,48 @@
++//! EnderLink 的加入方自动进服。
++//!
++//! 桥在对方手机上找到房间后，会在本机开一个监听并把 `127.0.0.1:<port>` 报上来（`J` 行）。以前这串地址只是
++//! 显示在页面上，要玩家自己回多人游戏界面手动添加；这里改成每 tick 看一次，地址一变就直接进服。
++//!
++//! 两条边界：
++//! - 只在标题界面自动连。人还站在自己的世界里时不跳：从世界内切服要先走存盘退出，走错一步就是丢存档，
++//!   所以只提示一次「退出当前世界后自动进入」，pending 留着，等回到标题界面那一 tick 再连。
++//! - `join_serial` 只在地址真的变了才加一。心跳每秒重报同一个端口不算新事件，否则连上之后会被反复重连。
++//!
++//! 手动输入 IP 那条路不受影响：多人游戏界面还是原样，页面上那串地址也照旧显示。
++
++use std::sync::atomic::{AtomicU64, Ordering};
++
++use horizon_client::text::Text;
++
++use crate::enderlink;
++
++/// 已经处理过的 `join_serial`（连过或提示过）。
++static CONSUMED: AtomicU64 = AtomicU64::new(0);
++/// 已经提示过「先退出世界」的 `join_serial`，避免每 tick 刷一条。
++static ANNOUNCED: AtomicU64 = AtomicU64::new(0);
++
++/// 每客户端 tick 一次（标题界面也跑，见 `game/runtime/client_tick_steps.rs`）。
++pub(crate) fn tick(game: &mut crate::game::Game<'_>) {
++    let snap = enderlink::snapshot();
++    if snap.join_serial == 0 || snap.join_addr.is_empty() {
++        return;
++    }
++    if CONSUMED.load(Ordering::Relaxed) >= snap.join_serial {
++        return;
++    }
++    if game.title.is_none() {
++        if ANNOUNCED.load(Ordering::Relaxed) < snap.join_serial {
++            ANNOUNCED.store(snap.join_serial, Ordering::Relaxed);
++            game.system_message(Text::literal(format!(
++                "已找到房间 {}，退出当前世界后自动进入",
++                snap.join_addr
++            )));
++        }
++        return;
++    }
++    CONSUMED.store(snap.join_serial, Ordering::Relaxed);
++    game.system_message(Text::literal(format!("正在进入 {}…", snap.join_addr)));
++    if let Err(error) = game.connect_server_from_enderlink(&snap.join_addr) {
++        game.system_message(Text::literal(format!("自动进服失败：{error}")));
++    }
++}
 diff --git a/crates/horizon-client/src/game/interface/extras.rs b/crates/horizon-client/src/game/interface/extras.rs
 index dabd158..40b94e3 100644
 --- a/crates/horizon-client/src/game/interface/extras.rs
@@ -18269,16 +18329,35 @@ index a577aa2..e5e22f0 100644
      }
  
      /// ServerPlayerGameMode.incrementDestroyProgress, including the first hit.
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+index ce25817..48e9380 100644
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -1102,6 +1102,12 @@ impl Game<'_> {
+         }
+         Ok(())
+     }
++    /// EnderLink 的加入方：桥报了 `127.0.0.1:<port>` 就用多人游戏界面同一条连接路径进去
++    /// （同一个 `connect_server_with_options`，失败界面、存档收尾都一样）。
++    pub(in crate::game) fn connect_server_from_enderlink(&mut self, address: &str) -> Result<()> {
++        let name = self.options.player_name();
++        self.connect_server_with_options(address, &name, None, false, false)
++    }
+     pub(super) fn connect_remote_session(
+         &mut self,
+         address: &str,
 diff --git a/crates/horizon-client/src/game/runtime/client_tick_steps.rs b/crates/horizon-client/src/game/runtime/client_tick_steps.rs
-index 400f23e..d5c45d2 100644
+index 400f23e..f6c5d12 100644
 --- a/crates/horizon-client/src/game/runtime/client_tick_steps.rs
 +++ b/crates/horizon-client/src/game/runtime/client_tick_steps.rs
-@@ -44,6 +44,8 @@ impl Game<'_> {
+@@ -44,6 +44,10 @@ impl Game<'_> {
              self.tick_sound_engine();
              // ClientTickEvent.Post, the tick's work done.
              self.native_client_tick_post();
 +            // Starling: 移植过来的 Frontier（小地图/世界地图/路径点/实体雷达）。
 +            crate::game::fr_bridge::client_tick(self);
++            // EnderLink 加入方：桥报来 127.0.0.1:<port> 就自动进服（标题界面才跳，见模块注释）。
++            crate::game::enderlink_autojoin::tick(self);
              self.clock.record(started.elapsed());
              if let Some(report) = self.clock.take_sprint_report() {
                  self.sprint_report(&report);
