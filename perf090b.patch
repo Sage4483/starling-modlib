@@ -49557,7 +49557,7 @@ diff --git a/packaging/android/enderlink/native/src/worlds.cpp b/packaging/andro
 new file mode 100644
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/worlds.cpp
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,297 @@
 +// enderlink-bridge: client side: rooms by code, each with a local TCP listener the game connects to.
 +
 +#include "bridge.h"
@@ -49729,6 +49729,7 @@ new file mode 100644
 +                            std::thread([kind, title, body] { CallEvent(kind.c_str(), title, body); }).detach();
 +                        }
 +                        w->hostVersion = ver;
++                        w->hostProtocol = pv;
 +                        w->hostPuid = ownerStr;
 +                        w->hostId = EOS_ProductUserId_FromString(ownerStr.c_str());
 +                        w->motd = motd.empty() ? "Horizon" : motd;
