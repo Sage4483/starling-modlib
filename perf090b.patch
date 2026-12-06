@@ -19156,10 +19156,10 @@ index 3cc9569..9531ac4 100644
              sys.exit("build_apk: no library of the game needs libemutls.so: its thread locals would have no runtime")
 diff --git a/packaging/android/enderlink/build_android.sh b/packaging/android/enderlink/build_android.sh
 new file mode 100755
-index 0000000..9dd6ad2
+index 0000000..5f1b7ae
 --- /dev/null
 +++ b/packaging/android/enderlink/build_android.sh
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,36 @@
 +#!/usr/bin/env bash
 +# EnderLink's bridge as the APK's own library: `libenderlink_bridge.so` in lib/arm64-v8a/, beside
 +# `libEOSSDK.so` it links (the EOS Android SDK keeps the process's JavaVM, so the bridge cannot be a
@@ -19193,10 +19193,7 @@ index 0000000..9dd6ad2
 +cp "$SDK/lib/arm64-v8a/libEOSSDK.so" "$OUT/libEOSSDK.so"
 +# EOS_Initialize's "PlatformCrypto" gate: the module is never registered on Android, so the
 +# shipped copy answers its check yes (patch_eos_crypto.py says why).
-+# build #217 ships libEOSSDK.so exactly as Epic built it: every patch so far was a guess about a check that had never
-+# been reached (the Java half was missing, so the android block validator answered 0x7fffffff first). With the Java
-+# classes in place the checks get to speak for themselves, and each one's answer is now logged.
-+# python3 "$HERE/patch_eos_crypto.py" "$OUT/libEOSSDK.so"
++python3 "$HERE/patch_eos_crypto.py" "$OUT/libEOSSDK.so"
 +rm -rf "$OBJ"
 +ls -l "$OUT"
 diff --git a/packaging/android/enderlink/include/eos_IOS_auth.h b/packaging/android/enderlink/include/eos_IOS_auth.h
@@ -47907,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..8f918e8
+index 0000000..cd93ed7
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,920 @@
+@@ -0,0 +1,932 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48040,17 +48037,29 @@ index 0000000..8f918e8
 +    char where[192];
 +    void *pc = nullptr;
 +    void *lr = nullptr;
++    void *x0 = nullptr, *x1 = nullptr, *x2 = nullptr, *x3 = nullptr;
++    unsigned char b[8] = {0};
 +    if (ctx) {
 +        auto *uc = (ucontext_t *)ctx;
 +        pc = (void *)uc->uc_mcontext.pc;
 +        lr = (void *)uc->uc_mcontext.regs[30];
++        x0 = (void *)uc->uc_mcontext.regs[0];
++        x1 = (void *)uc->uc_mcontext.regs[1];
++        x2 = (void *)uc->uc_mcontext.regs[2];
++        x3 = (void *)uc->uc_mcontext.regs[3];
++        // The instruction that actually faulted, read from the mapping itself: a pc alone leaves an inlined caller and a
++        // mid-loop load looking the same in the log.
++        if (pc) memcpy(b, pc, sizeof b);
 +    }
 +    DescribeFault(pc, where, sizeof where);
 +    if (g_guardArmed) {
 +        g_guardArmed = 0;
 +        char buf[320];
-+        int n = snprintf(buf, sizeof buf, "*** guarded call crashed: signal %d addr=%p %s lr=%p ***\n", sig,
-+                         info ? info->si_addr : nullptr, where, lr);
++        int n = snprintf(buf, sizeof buf,
++                         "*** guarded call crashed: signal %d addr=%p %s x0=%p x1=%p x2=%p x3=%p "
++                         "bytes=%02x%02x%02x%02x %02x%02x%02x%02x ***\n",
++                         sig, info ? info->si_addr : nullptr, where, x0, x1, x2, x3,
++                         b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
 +        int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
 +        if (fd >= 0) {
 +            ssize_t w = write(fd, buf, (size_t)n);
@@ -49525,10 +49534,10 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/enderlink/patch_eos_crypto.py b/packaging/android/enderlink/patch_eos_crypto.py
 new file mode 100644
-index 0000000..850a3ff
+index 0000000..c47c33f
 --- /dev/null
 +++ b/packaging/android/enderlink/patch_eos_crypto.py
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,93 @@
 +#!/usr/bin/env python3
 +"""Let `EOS_Initialize` finish on Android without the SDK's own "PlatformCrypto" module.
 +
@@ -49544,6 +49553,13 @@ index 0000000..850a3ff
 +"""
 +import struct
 +import sys
++
++# Build #217 showed the two tail checks were not the problem: with the SDK exactly as Epic built it, Initialize answered
++# 0x7fffffff from the android block validator alone, and the tail answer for "platform lazy init" is 1 (yes) on this
++# device. So this packaging step now changes one thing - the validator's result is not allowed to end the call - and
++# lets the SDK answer the rest itself.
++APPLY_GATE_OVERRIDE = False
++APPLY_LAZY_OVERRIDE = False
 +
 +GATE_VADDR = 0x907F18
 +ORIGINAL = bytes.fromhex("e0079f1a")  # cset w0, ne   (result of the PlatformCrypto lookup)
@@ -49596,9 +49612,10 @@ index 0000000..850a3ff
 +            f"patch_eos_crypto: {path} at {at:#x} starts {bytes(data[at:at+4]).hex()}, "
 +            f"not the 1.20.1 gate ({ORIGINAL.hex()}); the SDK version moved"
 +        )
-+    data[at : at + len(PATCHED)] = PATCHED
++    if APPLY_GATE_OVERRIDE:
++        data[at : at + len(PATCHED)] = PATCHED
 +    at2 = file_offset(data, LAZY_TBZ_VADDR)
-+    if data[at2 : at2 + len(LAZY_TBZ_PATCHED)] != LAZY_TBZ_PATCHED:
++    if APPLY_LAZY_OVERRIDE and data[at2 : at2 + len(LAZY_TBZ_PATCHED)] != LAZY_TBZ_PATCHED:
 +        if data[at2 : at2 + len(LAZY_TBZ_ORIGINAL)] != LAZY_TBZ_ORIGINAL:
 +            raise SystemExit(f"patch_eos_crypto: {path} at {at2:#x} is not the lazy-init check")
 +        data[at2 : at2 + len(LAZY_TBZ_PATCHED)] = LAZY_TBZ_PATCHED
@@ -49608,8 +49625,8 @@ index 0000000..850a3ff
 +            raise SystemExit(f"patch_eos_crypto: {path} at {at3:#x} is not the block-validator result branch")
 +        data[at3 : at3 + len(BLOCK_RESULT_CBNZ_PATCHED)] = BLOCK_RESULT_CBNZ_PATCHED
 +    open(path, "wb").write(data)
-+    print(f"patch_eos_crypto: {path}: gate {GATE_VADDR:#x} true, lazy check {LAZY_TBZ_VADDR:#x} and "
-+          f"block result {BLOCK_RESULT_CBNZ_VADDR:#x} ignored")
++    print(f"patch_eos_crypto: {path}: block result {BLOCK_RESULT_CBNZ_VADDR:#x} ignored"
++          f" (gate override {APPLY_GATE_OVERRIDE}, lazy override {APPLY_LAZY_OVERRIDE})")
 +
 +
 +if __name__ == "__main__":
