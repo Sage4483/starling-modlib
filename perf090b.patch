@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..7e6edb9
+index 0000000..eb2d67d
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,898 @@
+@@ -0,0 +1,911 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48010,14 +48010,27 @@ index 0000000..7e6edb9
 +static void DescribeFault(void *pc, char *dst, size_t cap) {
 +    dst[0] = 0;
 +    if (!pc) return;
-+    Dl_info info{};
-+    if (!dladdr(pc, &info) || !info.dli_fname) {
-+        snprintf(dst, cap, "pc=%p", pc);
-+        return;
++    // dladdr answers a different base for the same library in the same process (two crashes 0x6000 apart), so the
++    // mapping is read from /proc/self/maps instead: start - file offset is the load bias, exactly.
++    uintptr_t addr = (uintptr_t)pc;
++    FILE *maps = fopen("/proc/self/maps", "re");
++    if (maps) {
++        char line[512];
++        while (fgets(line, sizeof line, maps)) {
++            unsigned long long start = 0, end = 0, fileOff = 0;
++            char perms[8] = {0};
++            char path[384] = {0};
++            if (sscanf(line, "%llx-%llx %7s %llx %*s %*s %383s", &start, &end, perms, &fileOff, path) < 4) continue;
++            if (addr < start || addr >= end) continue;
++            if (!path[0]) continue;
++            const char *slash = strrchr(path, '/');
++            snprintf(dst, cap, "pc=%p %s+0x%llx", pc, slash ? slash + 1 : path,
++                     (unsigned long long)(addr - (start - fileOff)));
++            break;
++        }
++        fclose(maps);
 +    }
-+    const char *slash = strrchr(info.dli_fname, '/');
-+    snprintf(dst, cap, "pc=%p %s+0x%llx", pc, slash ? slash + 1 : info.dli_fname,
-+             (unsigned long long)((uintptr_t)pc - (uintptr_t)info.dli_fbase));
++    if (!dst[0]) snprintf(dst, cap, "pc=%p", pc);
 +}
 +
 +static void CrashHandler(int sig, siginfo_t *info, void *ctx) {
@@ -48269,14 +48282,14 @@ index 0000000..7e6edb9
 +// there - which is every Android start. The module is registered lazily (0xbb1d9c: find, then insert), only a crypto
 +// call triggers it, and nothing on the start-up path makes one. Registering it from here was tried and is impossible:
 +// the table accessor (0x10790e8) segfaults at 0x0 before Initialize, so the table does not exist yet (build #210).
-+// The packaging step therefore makes the gate itself answer true (patch_eos_crypto.py, `mov w0, #1; ret` at 0x907ea0)
++// The packaging step therefore makes the gate answer true (patch_eos_crypto.py, `cset w0, ne` -> `mov w0, #1` at 0x907f18)
 +// in the copy of libEOSSDK.so this launcher ships; this only reports which of the two copies is in the APK.
 +static bool CryptoGatePatched() {
 +    Dl_info info{};
 +    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return false;
-+    auto gate = (const unsigned char *)((uintptr_t)info.dli_fbase + 0x907ea0);
-+    // mov w0, #1; ret
-+    return gate[0] == 0x20 && gate[1] == 0x00 && gate[2] == 0x80 && gate[3] == 0x52 && gate[7] == 0xc0;
++    auto gate = (const unsigned char *)((uintptr_t)info.dli_fbase + 0x907f18);
++    // the lookup's `cset w0, ne` becomes `mov w0, #1`; the lookup itself still runs and still builds the module table
++    return gate[0] == 0x20 && gate[1] == 0x00 && gate[2] == 0x80 && gate[3] == 0x52;
 +}
 +
 +// The android block is checked by 0xc7e41c before anything else runs; its return value becomes Initialize's result and
@@ -49500,33 +49513,29 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/enderlink/patch_eos_crypto.py b/packaging/android/enderlink/patch_eos_crypto.py
 new file mode 100644
-index 0000000..c3ae40e
+index 0000000..850a3ff
 --- /dev/null
 +++ b/packaging/android/enderlink/patch_eos_crypto.py
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,85 @@
 +#!/usr/bin/env python3
-+"""Let `EOS_Initialize` start on Android without the SDK's own "PlatformCrypto" module.
++"""Let `EOS_Initialize` finish on Android without the SDK's own "PlatformCrypto" module.
 +
-+`EOS_Initialize`'s tail (libEOSSDK.so 1.20.1, arm64) looks "PlatformCrypto" up in the SDK's
-+module table (`0x907ea0`, called at `0x9075e0`) and answers `EOS_UnexpectedError` whenever the
-+name is not there - which is every Android start: the module is registered lazily by the first
-+cryptographic call (`0xbb1d9c`, a get-or-create that runs `find`, then `insert`), and nothing in
-+the Android start-up path makes one. Every other gate passes, and `EOS_Platform_Create` never
-+gets a chance to run.
-+
-+So the check is made to answer "yes": the function's first two instructions become `mov w0, #1;
-+ret`, keeping every other byte of the SDK as it shipped. The bridge logs that it found the patch
-+(`EOS: crypto gate patched`), and a driver that later needs the missing module shows it by
-+failing where it does instead of as an opaque `EOS_UnexpectedError` at Initialize.
++The tail of `EOS_Initialize` (libEOSSDK.so 1.20.1, arm64) looks "PlatformCrypto" up in the SDK's module table and
++answers `EOS_UnexpectedError` when the name is not there - which is every Android start: the module is registered
++lazily by the first cryptographic call, and nothing in the Android start-up path makes one. Only the answer is changed
++here, not the work: the lookup function at `0x907ea0` still creates the module table and still looks the name up, and
++only its final `cset w0, ne` becomes `mov w0, #1`, so the table exists exactly as the SDK expects and the verdict is
++"present". The bridge logs that it found the patch (`EOS: crypto gate patched`), and a driver that later needs the
++missing module shows it by failing where it does instead of as an opaque `EOS_UnexpectedError` at Initialize.
 +
 +    patch_eos_crypto.py <libEOSSDK.so>
 +"""
 +import struct
 +import sys
 +
-+GATE_VADDR = 0x907EA0
-+ORIGINAL = bytes.fromhex("ff0301d1")  # sub sp, sp, #0x40
-+PATCHED = bytes.fromhex("20008052d65f03c0")  # mov w0, #1; ret
++GATE_VADDR = 0x907F18
++ORIGINAL = bytes.fromhex("e0079f1a")  # cset w0, ne   (result of the PlatformCrypto lookup)
++PATCHED = bytes.fromhex("20008052")  # mov w0, #1
 +
 +# The same tail then runs a "platform lazy init" (0x907f38) and answers EOS_UnexpectedError when it says no. On this
 +# Android build that first call answers no while its once-flag is still clear, and every later call answers yes - so the
