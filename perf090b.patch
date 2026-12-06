@@ -19156,10 +19156,10 @@ index 3cc9569..9531ac4 100644
              sys.exit("build_apk: no library of the game needs libemutls.so: its thread locals would have no runtime")
 diff --git a/packaging/android/enderlink/build_android.sh b/packaging/android/enderlink/build_android.sh
 new file mode 100755
-index 0000000..5f1b7ae
+index 0000000..9dd6ad2
 --- /dev/null
 +++ b/packaging/android/enderlink/build_android.sh
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,39 @@
 +#!/usr/bin/env bash
 +# EnderLink's bridge as the APK's own library: `libenderlink_bridge.so` in lib/arm64-v8a/, beside
 +# `libEOSSDK.so` it links (the EOS Android SDK keeps the process's JavaVM, so the bridge cannot be a
@@ -19193,7 +19193,10 @@ index 0000000..5f1b7ae
 +cp "$SDK/lib/arm64-v8a/libEOSSDK.so" "$OUT/libEOSSDK.so"
 +# EOS_Initialize's "PlatformCrypto" gate: the module is never registered on Android, so the
 +# shipped copy answers its check yes (patch_eos_crypto.py says why).
-+python3 "$HERE/patch_eos_crypto.py" "$OUT/libEOSSDK.so"
++# build #217 ships libEOSSDK.so exactly as Epic built it: every patch so far was a guess about a check that had never
++# been reached (the Java half was missing, so the android block validator answered 0x7fffffff first). With the Java
++# classes in place the checks get to speak for themselves, and each one's answer is now logged.
++# python3 "$HERE/patch_eos_crypto.py" "$OUT/libEOSSDK.so"
 +rm -rf "$OBJ"
 +ls -l "$OUT"
 diff --git a/packaging/android/enderlink/include/eos_IOS_auth.h b/packaging/android/enderlink/include/eos_IOS_auth.h
@@ -47904,10 +47907,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..eb2d67d
+index 0000000..8f918e8
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,911 @@
+@@ -0,0 +1,920 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48517,12 +48520,12 @@ index 0000000..eb2d67d
 +    }
 +    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
 +    LogFile("EOS_Initialize raw=%d (0x%x)", (int)r, (unsigned)r);
-+    if (r != EOS_Success && r != EOS_AlreadyConfigured) {
-+        DumpJavaTrace();
-+        ProbeAndroidBlock("post", &aio);
-+        ProbeCryptoRegistry("after Initialize");
-+        ProbeInitGates();
-+    }
++    // Ask the same questions whichever way Initialize answered: the answer to "which check said no" also tells us what
++    // a successful run left uninitialised, which is what Platform_Create then trips over.
++    if (r != EOS_Success && r != EOS_AlreadyConfigured) DumpJavaTrace();
++    ProbeAndroidBlock("post", &aio);
++    ProbeCryptoRegistry("after Initialize");
++    ProbeInitGates();
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
 +        // Only now is the logging system alive; every earlier build configured it before Initialize and got
 +        // EOS_UnexpectedError every single time.
@@ -48531,7 +48534,16 @@ index 0000000..eb2d67d
 +    }
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
 +        LogFile("EOS: calling EOS_Platform_Create");
-+        g_plat = EOS_Platform_Create(&po);
++        // Guarded: a fault in here used to take the whole app down right after the connecting card appeared, which
++        // says nothing. Now it leaves a line and the run continues.
++        if (sigsetjmp(g_guard, 1) == 0) {
++            g_guardArmed = 1;
++            g_plat = EOS_Platform_Create(&po);
++            g_guardArmed = 0;
++        } else {
++            g_plat = nullptr;
++            Log("EOS_Platform_Create crashed (see the guarded-call line above)");
++        }
 +        Log("EOS_Platform_Create -> %s", g_plat ? "ok" : "null");
 +    }
 +#else
