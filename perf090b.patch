@@ -780,7 +780,7 @@ index 27c4fa2..86782bd 100644
      let _ = ARGS.set(args.clone());
      let _ = APP.set(app);
 diff --git a/crates/horizon-client/src/android_control_ui.rs b/crates/horizon-client/src/android_control_ui.rs
-index 5b6441a..113db72 100644
+index 5b6441a..c434c89 100644
 --- a/crates/horizon-client/src/android_control_ui.rs
 +++ b/crates/horizon-client/src/android_control_ui.rs
 @@ -33,6 +33,8 @@ pub struct TouchUi {
@@ -800,7 +800,7 @@ index 5b6441a..113db72 100644
              hub_scroll: 0.0,
              hub_max_scroll: Cell::new(0.0),
              hub_scroll_drag: None,
-@@ -208,6 +211,18 @@ pub enum InGameMenuAction {
+@@ -208,6 +211,22 @@ pub enum InGameMenuAction {
      OpenLogs,
      /// Back to Horizon Android's launcher (`ha_launcher`), a world saved first.
      OpenLauncher,
@@ -810,6 +810,10 @@ index 5b6441a..113db72 100644
 +    EnderLinkJoin,
 +    /// EnderLink: copy this room's code.
 +    EnderLinkCopy,
++    /// EnderLink: copy the join address (or the host's LAN address).
++    EnderLinkCopyAddr,
++    /// EnderLink: connect to the address on the status card by hand (when auto-join did not fire).
++    EnderLinkJoinAddr,
 +    /// EnderLink: stop announcing the world (friends already inside keep their tunnels).
 +    EnderLinkStop,
 +    /// EnderLink: draw a new room code.
@@ -819,7 +823,63 @@ index 5b6441a..113db72 100644
      /// The naming field of a preset dialog was tapped: show the system keyboard.
      EditPresetField(bool),
      /// Adjust real-time 3D world resolution scale percentage (25%..=100%) without recreating UI surface.
-@@ -2349,13 +2364,14 @@ impl TouchUi {
+@@ -1099,6 +1118,55 @@ fn hub_launcher_button(dx: f32, dy: f32, dw: f32) -> Option<[f32; 4]> {
+     (r[0] >= dx + HUB_TITLE_END).then_some(r)
+ }
+ 
++/// 联机页的一张按钮表：画和点都从这里取，标签和动作不会错位。
++/// 有联机地址时才多出「用地址进服」——自动进服失败就用它手动进。
++fn enderlink_buttons(
++    link: &crate::enderlink::Snapshot,
++    addr: &str,
++) -> Vec<(InGameMenuAction, &'static str, bool)> {
++    let mut rows = vec![
++        (
++            InGameMenuAction::EnderLinkHost,
++            "创建房间（没开局域网会自动开）",
++            true,
++        ),
++        (
++            InGameMenuAction::EnderLinkJoin,
++            "加入房间（读剪贴板里的房间号）",
++            true,
++        ),
++        (InGameMenuAction::EnderLinkCopy, "复制房间号", false),
++    ];
++    if !addr.is_empty() {
++        rows.push((
++            InGameMenuAction::EnderLinkJoinAddr,
++            "用地址进服（没自动跳转时点）",
++            true,
++        ));
++    }
++    rows.push((
++        InGameMenuAction::EnderLinkCopyAddr,
++        if addr.is_empty() {
++            "复制地址（开房/加入后可用）"
++        } else {
++            "复制地址"
++        },
++        false,
++    ));
++    rows.push((InGameMenuAction::EnderLinkStop, "停止联机", false));
++    rows.push((InGameMenuAction::EnderLinkNewCode, "换一个房间号", false));
++    rows.push((
++        InGameMenuAction::EnderLinkLock,
++        if link.locked {
++            "解锁房间"
++        } else {
++            "锁定房间（新玩家进不来）"
++        },
++        false,
++    ));
++    rows
++}
++
+ fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
+     if !crate::android_controls::theme_button(
+         b,
+@@ -2349,13 +2417,14 @@ impl TouchUi {
                  return Some(InGameMenuAction::Close);
              }
  
@@ -836,7 +896,7 @@ index 5b6441a..113db72 100644
                          self.hub_scroll = 0.0;
                          self.tab_anim.set(0.0);
                          self.last_anim_tick.set(None);
-@@ -2690,6 +2706,28 @@ impl TouchUi {
+@@ -2690,6 +2759,27 @@ impl TouchUi {
                      return Some(InGameMenuAction::ToggleInventoryControls);
                  }
              }
@@ -845,17 +905,16 @@ index 5b6441a..113db72 100644
 +                let row_h = 44.0;
 +                let gap = 8.0;
 +                let first = body_y + 112.0;
-+                for (i, action) in [
-+                    InGameMenuAction::EnderLinkHost,
-+                    InGameMenuAction::EnderLinkJoin,
-+                    InGameMenuAction::EnderLinkCopy,
-+                    InGameMenuAction::EnderLinkStop,
-+                    InGameMenuAction::EnderLinkNewCode,
-+                    InGameMenuAction::EnderLinkLock,
-+                ]
-+                .into_iter()
-+                .enumerate()
-+                {
++                let link = crate::enderlink::snapshot();
++                let addr = crate::enderlink::current_addr();
++                // 地址那一行自己就能点：点整行＝复制，行尾还有「复制」小标签。
++                if !addr.is_empty() {
++                    let row_y = body_y + 18.0 + 12.0 + 3.0 * 22.0 - 6.0;
++                    if inside([cx, row_y, cw, 26.0]) {
++                        return Some(InGameMenuAction::EnderLinkCopyAddr);
++                    }
++                }
++                for (i, (action, _, _)) in enderlink_buttons(&link, &addr).into_iter().enumerate() {
 +                    let ry = first + i as f32 * (row_h + gap);
 +                    if inside([cx, ry, cw, row_h]) {
 +                        return Some(action);
@@ -865,7 +924,7 @@ index 5b6441a..113db72 100644
              _ => {
                  // Tab 3: Advanced & Quick Actions
                  let row_h = 46.0;
-@@ -2957,13 +2995,14 @@ impl TouchUi {
+@@ -2957,13 +3047,14 @@ impl TouchUi {
          ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
          ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "完成");
  
@@ -882,7 +941,7 @@ index 5b6441a..113db72 100644
          ];
          let tab_start_y = dy + 54.0;
          for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
-@@ -2993,7 +3032,8 @@ impl TouchUi {
+@@ -2993,7 +3084,8 @@ impl TouchUi {
              1 => 430.0,
              2 => 470.0,
              3 => 350.0,
@@ -892,7 +951,7 @@ index 5b6441a..113db72 100644
          };
          let max_scroll = (content_height - body_h).max(0.0);
          self.hub_max_scroll.set(max_scroll);
-@@ -3820,6 +3860,124 @@ impl TouchUi {
+@@ -3820,6 +3912,148 @@ impl TouchUi {
                      None,
                  );
              }
@@ -910,8 +969,11 @@ index 5b6441a..113db72 100644
 +                    "EnderLink 联机（房间号 · Epic Online Services P2P）",
 +                );
 +                let status_y = body_y + 18.0;
-+                ui.rounded(cx, status_y, cw, 84.0, 10.0, card_bg);
-+                ui.border(cx, status_y, cw, 84.0, 10.0, border_c);
++                // 第 4 行专放联机地址：加入方是 127.0.0.1:<port>，开房方是局域网 192.168.x.x:<port>。
++                let addr_text = crate::enderlink::current_addr();
++                let card_h = if addr_text.is_empty() { 84.0 } else { 106.0 };
++                ui.rounded(cx, status_y, cw, card_h, 10.0, card_bg);
++                ui.border(cx, status_y, cw, card_h, 10.0, border_c);
 +                let bridge = if link.loaded {
 +                    format!("已加载 v{}", link.version)
 +                } else {
@@ -930,27 +992,54 @@ index 5b6441a..113db72 100644
 +                    "error" => (format!("EOS 连接失败：{}", link.error), false),
 +                    _ => ("EOS 连接中…".to_string(), false),
 +                };
++                // 加入时房间那行直接写房间号，后面跟一句状态，看得见「已找到，正在进服」。
++                let join_hint = match link.joining.as_str() {
++                    "searching" => "搜索中…",
++                    "found" => "已找到，正在进服",
++                    "version" => "版本不兼容",
++                    _ => "",
++                };
 +                let room = if link.hosting && !link.code.is_empty() {
 +                    link.code.clone()
-+                } else if !link.join_addr.is_empty() {
-+                    format!("{}（{}）", link.join_addr, link.joining)
-+                } else if !link.joining.is_empty() {
-+                    format!("{}…", link.joining)
++                } else if !link.join_code.is_empty() {
++                    if join_hint.is_empty() {
++                        link.join_code.clone()
++                    } else {
++                        format!("{} · {}", link.join_code, join_hint)
++                    }
 +                } else {
 +                    "—".to_string()
 +                };
-+                for (i, (k, v)) in [
++                let addr_label = if link.join_addr.is_empty() { "局域网" } else { "地址" };
++                let mut rows: Vec<(&str, &str)> = vec![
 +                    ("桥", bridge.as_str()),
 +                    ("EOS", eos.as_str()),
 +                    ("房间", room.as_str()),
-+                ]
-+                .into_iter()
-+                .enumerate()
++                ];
++                if !addr_text.is_empty() {
++                    rows.push((addr_label, addr_text.as_str()));
++                }
++                for (i, (k, v)) in rows.into_iter().enumerate()
 +                {
 +                    let ly = status_y + 12.0 + i as f32 * 22.0;
 +                    ui.text(Face::SemiBold, 9.4, cx + 12.0, ly, muted_c, k);
 +                    let vc = if k == "EOS" && eos_ok { accent_hi } else { text_c };
 +                    ui.text(Face::SemiBold, 10.2, cx + 52.0, ly - 0.5, vc, v);
++                }
++                // 地址行尾部挂一个「复制」胶囊，点它或点整行都走复制。
++                if !addr_text.is_empty() {
++                    let ly = status_y + 12.0 + 3.0 * 22.0;
++                    let pill_w = 42.0;
++                    let pill_x = cx + cw - pill_w - 10.0;
++                    ui.rounded(pill_x, ly - 3.0, pill_w, 17.0, 8.5, card_sel);
++                    ui.border(pill_x, ly - 3.0, pill_w, 17.0, 8.5, accent);
++                    ui.centered_fit(
++                        Face::SemiBold,
++                        8.6,
++                        [pill_x, ly - 3.0, pill_w, 17.0],
++                        accent_hi,
++                        "复制",
++                    );
 +                }
 +                let last_log = link
 +                    .log
@@ -964,24 +1053,10 @@ index 5b6441a..113db72 100644
 +                let row_h = 44.0;
 +                let gap = 8.0;
 +                let first = body_y + 112.0;
-+                let labels: [(&str, bool); 6] = [
-+                    ("创建房间（没开局域网会自动开）", true),
-+                    ("加入房间（读剪贴板里的房间号）", true),
-+                    ("复制房间号", false),
-+                    ("停止联机", false),
-+                    ("换一个房间号", false),
-+                    (
-+                        if link.locked {
-+                            "解锁房间"
-+                        } else {
-+                            "锁定房间（新玩家进不来）"
-+                        },
-+                        false,
-+                    ),
-+                ];
-+                for (i, (label, primary)) in labels.into_iter().enumerate() {
++                let buttons = enderlink_buttons(&link, &addr_text);
++                for (i, (_, label, primary)) in buttons.iter().enumerate() {
 +                    let ry = first + i as f32 * (row_h + gap);
-+                    if primary {
++                    if *primary {
 +                        ui.rounded(cx, ry, cw, row_h, 10.0, card_sel);
 +                        ui.border(cx, ry, cw, row_h, 10.0, accent);
 +                    } else {
@@ -992,11 +1067,11 @@ index 5b6441a..113db72 100644
 +                        Face::SemiBold,
 +                        10.6,
 +                        [cx + 4.0, ry, cw - 8.0, row_h],
-+                        if primary { accent_hi } else { text_c },
++                        if *primary { accent_hi } else { text_c },
 +                        label,
 +                    );
 +                }
-+                let note_y = first + 6.0 * (row_h + gap) + 8.0;
++                let note_y = first + buttons.len() as f32 * (row_h + gap) + 8.0;
 +                ui.text(
 +                    Face::Regular,
 +                    8.4,
@@ -1011,7 +1086,15 @@ index 5b6441a..113db72 100644
 +                    cx,
 +                    note_y + 14.0,
 +                    muted_c,
-+                    "加入：复制朋友的房间号 → 点「加入房间」",
++                    "加入：复制朋友的房间号 → 点「加入房间」→ 找到后自动进服",
++                );
++                ui.text(
++                    Face::Regular,
++                    8.4,
++                    cx,
++                    note_y + 28.0,
++                    muted_c,
++                    "没自动跳转就点「用地址进服」，也可以复制地址去「多人游戏 → 添加服务器」",
 +                );
 +            }
              _ => {
@@ -1040,10 +1123,10 @@ index 95054b1..f7c1ef2 100644
  pub mod block_entity_item;
 diff --git a/crates/horizon-client/src/enderlink.rs b/crates/horizon-client/src/enderlink.rs
 new file mode 100644
-index 0000000..4b1bb20
+index 0000000..f1fa1e2
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink.rs
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,144 @@
 +//! EnderLink 房间号联机：Control Hub 页要显示的接口，与真正动手的那一侧分开。
 +//!
 +//! `horizon-client-lib` 不许 unsafe，而桥要通过 `dlopen` 载入；所以状态与按钮在这里（纯数据 + 函数表），
@@ -1082,6 +1165,12 @@ index 0000000..4b1bb20
 +    pub joining: String,
 +    /// 找到房间后的 `127.0.0.1:<port>`。
 +    pub join_addr: String,
++    /// 正在加入的房间号（`XXXX-XXXX`），没在加入时为空。
++    pub join_code: String,
++    /// 开房时给同一个 WiFi 里的朋友直连用的 `192.168.x.x:<port>`。
++    pub lan_addr: String,
++    /// 开房端报告的局域网端口（0 = 没开局域网），`lan_addr` 由它拼出来。
++    pub host_port: u16,
 +    /// `join_addr` 每换一次加一：心跳重复报同一端口不算新事件，自动进服靠它去重。
 +    pub join_serial: u64,
 +    /// 最近几行日志，最后一行最新。
@@ -1098,6 +1187,8 @@ index 0000000..4b1bb20
 +    pub host: fn(u16) -> String,
 +    pub join: fn() -> String,
 +    pub copy: fn() -> String,
++    /// 复制联机地址（加入方的 `127.0.0.1:<port>`，或开房方的局域网地址）。
++    pub copy_addr: fn() -> String,
 +    pub stop: fn(),
 +    pub new_code: fn(),
 +    pub set_locked: fn(bool),
@@ -1147,6 +1238,22 @@ index 0000000..4b1bb20
 +    OPS.get().map(|o| (o.copy)()).unwrap_or_else(missing)
 +}
 +
++/// 复制联机地址：加入方给 `127.0.0.1:<port>`，开房方给局域网 `192.168.x.x:<port>`。
++pub fn copy_addr() -> String {
++    OPS.get().map(|o| (o.copy_addr)()).unwrap_or_else(missing)
++}
++
++/// 当前可用的联机地址：加入方优先 `127.0.0.1:<port>`，否则开房方的局域网地址，都没有就是空串。
++/// 「用地址进服」和页面第 4 行共用这一个来源，避免两边算出来的地址不一致。
++pub fn current_addr() -> String {
++    let s = snapshot();
++    if !s.join_addr.is_empty() {
++        s.join_addr
++    } else {
++        s.lan_addr
++    }
++}
++
 +pub fn stop() {
 +    if let Some(o) = OPS.get() {
 +        (o.stop)();
@@ -1166,10 +1273,10 @@ index 0000000..4b1bb20
 +}
 diff --git a/crates/horizon-client/src/enderlink_native.rs b/crates/horizon-client/src/enderlink_native.rs
 new file mode 100644
-index 0000000..948d68d
+index 0000000..091958f
 --- /dev/null
 +++ b/crates/horizon-client/src/enderlink_native.rs
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,573 @@
 +//! Android 侧的 EnderLink：把 APK 里的 `libenderlink_bridge.so` 载起来，按桌面那套管道协议驱动它。
 +//!
 +//! 桌面上 EnderLink 模组会拉起 `enderlink-bridge.exe`，用 stdin/stdout 说话。手机上不行：EOS 的 Android
@@ -1216,6 +1323,7 @@ index 0000000..948d68d
 +            "name" => s.name = v.to_string(),
 +            "nat" => s.nat = v.to_string(),
 +            "hosting" => hosting = v == "1",
++            "hostport" => s.host_port = v.parse().unwrap_or(0),
 +            "code" => s.code = v.to_string(),
 +            "motd" => s.motd = v.to_string(),
 +            "password" => s.password = v.to_string(),
@@ -1226,8 +1334,13 @@ index 0000000..948d68d
 +                }
 +            }
 +            "joining" => {
++                // `CODE\tsearching|found|version\tneedpw\thost\tver`
 +                let mut f = v.split('\t');
++                s.join_code = f.next().unwrap_or("").to_string();
 +                s.joining = f.next().unwrap_or("").to_string();
++                if s.join_code.is_empty() {
++                    s.joining.clear();
++                }
 +            }
 +            _ => {}
 +        }
@@ -1260,6 +1373,10 @@ index 0000000..948d68d
 +    players: Vec::new(),
 +    joining: String::new(),
 +    join_addr: String::new(),
++    join_code: String::new(),
++    join_serial: 0,
++    lan_addr: String::new(),
++    host_port: 0,
 +    log: Vec::new(),
 +    workdir: String::new(),
 +});
@@ -1661,7 +1778,42 @@ index 0000000..948d68d
 +}
 +
 +fn read_state() -> Snapshot {
-+    STATE.lock().map(|s| s.clone()).unwrap_or_default()
++    let mut s = STATE.lock().map(|s| s.clone()).unwrap_or_default();
++    if s.hosting && s.host_port > 0 {
++        s.lan_addr = format!("{}:{}", local_ipv4(), s.host_port);
++    }
++    s
++}
++
++/// 本机的局域网 IPv4：连一个外部地址拿本地出口（不发包），安卓和桌面同一套 std。
++fn local_ipv4() -> String {
++    use std::net::UdpSocket;
++    UdpSocket::bind("0.0.0.0:0")
++        .and_then(|socket| {
++            socket.connect("8.8.8.8:80")?;
++            socket.local_addr()
++        })
++        .map(|addr| addr.ip().to_string())
++        .unwrap_or_else(|_| "127.0.0.1".into())
++}
++
++/// 复制当前能用的那个地址：加入方是桥的本地入口，开房方是局域网地址。
++fn copy_addr() -> String {
++    let s = read_state();
++    let addr = if !s.join_addr.is_empty() {
++        s.join_addr.clone()
++    } else if !s.lan_addr.is_empty() {
++        s.lan_addr.clone()
++    } else {
++        String::new()
++    };
++    if addr.is_empty() {
++        return "还没有联机地址：开房（开局域网）或加入房间后才有".into();
++    }
++    match crate::platform::clipboard_set(&addr) {
++        Some(true) => format!("地址 {addr} 已复制"),
++        _ => format!("复制失败，地址是 {addr}"),
++    }
 +}
 +
 +/// 启动时（`android.rs` 的安装处）注册给 Control Hub 页用，并把游戏自己的 JNI 世界交出去。
@@ -1675,6 +1827,7 @@ index 0000000..948d68d
 +        host: host_world,
 +        join: join_from_clipboard,
 +        copy: copy_code,
++        copy_addr,
 +        stop: stop_room,
 +        new_code,
 +        set_locked,
@@ -18509,7 +18662,7 @@ index ec10b12..5103934 100644
      word.trim().to_ascii_lowercase()
  }
 diff --git a/crates/horizon-client/src/game/starling/mobile_controls/mod.rs b/crates/horizon-client/src/game/starling/mobile_controls/mod.rs
-index ca74df8..98088ce 100644
+index ca74df8..0de9fe5 100644
 --- a/crates/horizon-client/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/horizon-client/src/game/starling/mobile_controls/mod.rs
 @@ -96,7 +96,12 @@ impl Game<'_> {
@@ -18555,7 +18708,7 @@ index ca74df8..98088ce 100644
              let result = if let Some(key) = horizon_client::keybinds::key_code(default) {
                  self.mapped_key(
                      key,
-@@ -1704,6 +1725,42 @@ impl Game<'_> {
+@@ -1704,6 +1725,62 @@ impl Game<'_> {
                          ));
                      }
                  }
@@ -18573,6 +18726,26 @@ index ca74df8..98088ce 100644
 +                InGameMenuAction::EnderLinkCopy => {
 +                    let msg = crate::enderlink::copy();
 +                    self.system_message(horizon_client::text::Text::literal(msg));
++                }
++                InGameMenuAction::EnderLinkCopyAddr => {
++                    let msg = crate::enderlink::copy_addr();
++                    self.system_message(horizon_client::text::Text::literal(msg));
++                }
++                // 自动进服没跳转时的兜底：手动连状态卡上那个地址。
++                InGameMenuAction::EnderLinkJoinAddr => {
++                    let addr = crate::enderlink::current_addr();
++                    if addr.is_empty() {
++                        self.system_message(horizon_client::text::Text::literal(
++                            "还没有联机地址：先开房或先加入房间",
++                        ));
++                    } else {
++                        let notice = format!("正在连接 {addr}…");
++                        self.system_message(horizon_client::text::Text::literal(notice));
++                        if let Err(error) = self.connect_server_from_enderlink(&addr) {
++                            let msg = format!("连接 {addr} 失败：{error}");
++                            self.system_message(horizon_client::text::Text::literal(msg));
++                        }
++                    }
 +                }
 +                InGameMenuAction::EnderLinkStop => {
 +                    crate::enderlink::stop();
@@ -46841,7 +47014,7 @@ index 0000000..3edad05
 +#endif /* #ifndef RC_INVOKED */
 diff --git a/packaging/android/enderlink/native/src/bridge.h b/packaging/android/enderlink/native/src/bridge.h
 new file mode 100644
-index 0000000..9bf4831
+index 0000000..7ed9bdf
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/bridge.h
 @@ -0,0 +1,228 @@
@@ -46955,7 +47128,7 @@ index 0000000..9bf4831
 +    double added = 0, lastSeen = 0, nextSearch = 0;
 +    int misses = 0;
 +    bool searching = false, resolved = false, autoJoin = false;
-+    bool usable() const { return resolved && hostVersion == kVersion; }  // found and same EnderLink version
++    bool usable() const { return resolved && VersionCompatible(hostVersion); }  // found and compatible EnderLink version
 +    std::atomic<bool> closed{false};
 +};
 +
@@ -47983,10 +48156,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..b97e549
+index 0000000..7810825
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,983 @@
+@@ -0,0 +1,984 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48815,6 +48988,7 @@ index 0000000..b97e549
 +    line("name", g_name);
 +    line("nat", g_natType);
 +    line("hosting", g_hosting ? "1" : "0");
++    line("hostport", std::to_string(g_hostPort));  // 0 = 还没对局域网开放，页面不显示局域网地址
 +    std::string motd;
 +    std::map<std::string, std::string> players;  // peer -> name
 +    std::vector<std::string> worlds;
@@ -49030,7 +49204,7 @@ index 0000000..0d5550b
 +}
 diff --git a/packaging/android/enderlink/native/src/tunnel.cpp b/packaging/android/enderlink/native/src/tunnel.cpp
 new file mode 100644
-index 0000000..288da7b
+index 0000000..c287eba
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/tunnel.cpp
 @@ -0,0 +1,314 @@
@@ -49163,7 +49337,7 @@ index 0000000..288da7b
 +            if (kv.second->hostSide && kv.first.first == peer) known = true;
 +    }
 +    const char *why = !g_hosting || NormalizeCode(code) != g_roomCode ? "code"
-+                      : version != kVersion                             ? "version"
++                      : !VersionCompatible(version)                  ? "version"
 +                      : g_banned.count(peer)                          ? "banned"
 +                      : g_locked && !known                           ? "locked"
 +                      : !g_roomPassword.empty() && pass != g_roomPassword ? (pass.empty() ? "needpw" : "badpw")
@@ -49350,20 +49524,37 @@ index 0000000..288da7b
 +}
 diff --git a/packaging/android/enderlink/native/src/version.h b/packaging/android/enderlink/native/src/version.h
 new file mode 100644
-index 0000000..4c8f716
+index 0000000..538721d
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/version.h
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,24 @@
 +// The EnderLink for Horizon version. Players can only play together on the same version.
 +#pragma once
 +
-+// Players can only play together on the same EnderLink version: the tunnel protocol and features change between
-+// releases. Bump this with every release (it is shown in the panel and must match the GitHub release tag).
++#include <cstdio>
++#include <string>
++
++// Bump this with every release (it is shown in the panel and must match the GitHub release tag).
 +// The mod (mod/src/lib.rs, VERSION) checks that the bridge it starts reports the same version.
-+inline const char *kVersion = "0.1.0";
++// 0.1.1: the desktop build moved ahead of us and its handshake compares the string exactly, so the
++// phone has to introduce itself as 0.1.1 or the host rejects it with reason "version".
++inline const char *kVersion = "0.1.1";
++
++// 0.1.0 -> 0.1.1 changed no wire format: the tunnel framing, the lobby attributes and the handshake
++// fields are the same, so both sides can talk. Compare major.minor only on our side.
++// An empty string means a host from before 0.1.0, which really is incompatible.
++inline bool VersionCompatible(const std::string &other) {
++    auto parse = [](const std::string &v, int out[2]) {
++        out[0] = out[1] = 0;
++        return std::sscanf(v.c_str(), "%d.%d", &out[0], &out[1]) >= 1;
++    };
++    int a[2], b[2];
++    if (other.empty() || !parse(other, a) || !parse(kVersion, b)) return false;
++    return a[0] == b[0] && a[1] == b[1];
++}
 diff --git a/packaging/android/enderlink/native/src/worlds.cpp b/packaging/android/enderlink/native/src/worlds.cpp
 new file mode 100644
-index 0000000..9af6ef5
+index 0000000..5962f94
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/worlds.cpp
 @@ -0,0 +1,295 @@
@@ -49522,7 +49713,7 @@ index 0000000..9af6ef5
 +                    bool join = false;
 +                    {
 +                        std::lock_guard<std::mutex> lk(g_mx);
-+                        if (!w->resolved && ver != kVersion) {
++                        if (!w->resolved && !VersionCompatible(ver)) {
 +                            Log("found room %s from %s, but it runs EnderLink %s (we run %s)", PrettyCode(w->code).c_str(),
 +                                host.c_str(), ver.empty() ? "<0.1.0" : ver.c_str(), kVersion);
 +                            std::string body = Msg("version.mismatch.toast",
