@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..934c3c5
+index 0000000..248afea
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,974 @@
+@@ -0,0 +1,984 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48352,7 +48352,17 @@ index 0000000..934c3c5
 +// of them is an EOS_EResult, so EOS_EResult_ToString answers "EOS_UnexpectedError" for all of them - which is why every
 +// build so far looked like the same opaque failure. Run the check here by hand and name its code, then fill the slot the
 +// validator reads when that is what it is missing (the app is the side that owns the JavaVM on Android).
-+static void ProbeAndroidBlock(const char *tag, ElAndroidInitOptions *block) {
++// The android block validator (0x907978) does not just validate: on its accept path it installs the SDK's global module
++// registry at 0x18b2550, and everything later - Platform_Create included - name-looks-up through it. When the validator
++// bails early that pointer stays null and the first lookup faults with x0 = 0x8. Read it; never call the validator again,
++// a second run re-creates the registry on top of a live platform.
++static void *EosModuleRegistry() {
++    Dl_info info{};
++    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return nullptr;
++    return *(void **)((char *)info.dli_fbase + 0x18b2550);
++}
++
++__attribute__((unused)) static void ProbeAndroidBlock(const char *tag, ElAndroidInitOptions *block) {
 +    Dl_info info{};
 +    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
 +    auto base = (uintptr_t)info.dli_fbase;
@@ -48558,7 +48568,6 @@ index 0000000..934c3c5
 +                                : "NOT patched (this APK carries an unpatched SDK)",
 +            LazyCheckPatch() ? "ignored" : "NOT ignored",
 +            BlockResultPatch() ? "ignored" : "NOT ignored");
-+    ProbeAndroidBlock("pre", &aio);
 +    EOS_EResult r = (EOS_EResult)0x7FFFFFFF;
 +    if (sigsetjmp(g_guard, 1) == 0) {
 +        g_guardArmed = 1;
@@ -48571,10 +48580,11 @@ index 0000000..934c3c5
 +    }
 +    Log("EOS_Initialize -> %s", EOS_EResult_ToString(r));
 +    LogFile("EOS_Initialize raw=%d (0x%x)", (int)r, (unsigned)r);
++    LogFile("EOS: module registry = %p (%s)", EosModuleRegistry(),
++            EosModuleRegistry() ? "installed by the block validator" : "null - validator bailed out");
 +    // Ask the same questions whichever way Initialize answered: the answer to "which check said no" also tells us what
 +    // a successful run left uninitialised, which is what Platform_Create then trips over.
 +    if (r != EOS_Success && r != EOS_AlreadyConfigured) DumpJavaTrace();
-+    ProbeAndroidBlock("post", &aio);
 +    ProbeCryptoRegistry("after Initialize");
 +    ProbeInitGates();
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
@@ -49576,10 +49586,10 @@ index 0000000..9af6ef5
 +}
 diff --git a/packaging/android/enderlink/patch_eos_crypto.py b/packaging/android/enderlink/patch_eos_crypto.py
 new file mode 100644
-index 0000000..c47c33f
+index 0000000..1d93468
 --- /dev/null
 +++ b/packaging/android/enderlink/patch_eos_crypto.py
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,111 @@
 +#!/usr/bin/env python3
 +"""Let `EOS_Initialize` finish on Android without the SDK's own "PlatformCrypto" module.
 +
@@ -49622,6 +49632,17 @@ index 0000000..c47c33f
 +BLOCK_RESULT_CBNZ_VADDR = 0x9075F0
 +BLOCK_RESULT_CBNZ_ORIGINAL = bytes.fromhex("20010035")  # cbnz w0, 0x907614
 +BLOCK_RESULT_CBNZ_PATCHED = bytes.fromhex("1f2003d5")  # nop
++
++# #219's call-stack settled what the validator is for. Its accept path (from 0x9079d8 on) is not just bookkeeping: it
++# copies the two paths into globals, allocates the SDK's module registry and installs it at 0x18b2550, then decodes and
++# arms the rest of the runtime. Both of its verdict branches (0xc7e41c for the block, 0xc7e744 for the JVM) end the whole
++# call at 0x907ccc, and with either one non-zero that registry is never created - which is exactly the null dereference
++# Platform_Create then hits (x0 = 0x8, lookup on a null table). So the two verdict branches are dropped and the accept
++# path always runs; the validator's own per-field errors still get logged by the bridge, they just no longer abort.
++BLOCK_VERDICT_BRANCHES = {
++    0x9079C4: (bytes.fromhex("40180035"), bytes.fromhex("1f2003d5")),  # cbnz w0, 0x907ccc (block check)
++    0x9079D4: (bytes.fromhex("c0170035"), bytes.fromhex("1f2003d5")),  # cbnz w0, 0x907ccc (JVM check)
++}
 +
 +
 +def file_offset(data: bytes, vaddr: int) -> int:
@@ -49666,9 +49687,16 @@ index 0000000..c47c33f
 +        if data[at3 : at3 + len(BLOCK_RESULT_CBNZ_ORIGINAL)] != BLOCK_RESULT_CBNZ_ORIGINAL:
 +            raise SystemExit(f"patch_eos_crypto: {path} at {at3:#x} is not the block-validator result branch")
 +        data[at3 : at3 + len(BLOCK_RESULT_CBNZ_PATCHED)] = BLOCK_RESULT_CBNZ_PATCHED
++    for vaddr, (orig, nop) in BLOCK_VERDICT_BRANCHES.items():
++        at4 = file_offset(data, vaddr)
++        if data[at4 : at4 + 4] == nop:
++            continue
++        if data[at4 : at4 + 4] != orig:
++            raise SystemExit(f"patch_eos_crypto: {path} at {at4:#x} is not a validator verdict branch")
++        data[at4 : at4 + 4] = nop
 +    open(path, "wb").write(data)
 +    print(f"patch_eos_crypto: {path}: block result {BLOCK_RESULT_CBNZ_VADDR:#x} ignored"
-+          f" (gate override {APPLY_GATE_OVERRIDE}, lazy override {APPLY_LAZY_OVERRIDE})")
++          f", validator verdicts ignored (gate override {APPLY_GATE_OVERRIDE}, lazy override {APPLY_LAZY_OVERRIDE})")
 +
 +
 +if __name__ == "__main__":
