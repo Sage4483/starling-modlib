@@ -18648,6 +18648,104 @@ index a577aa2..e5e22f0 100644
      }
  
      /// ServerPlayerGameMode.incrementDestroyProgress, including the first hit.
+diff --git a/crates/horizon-client/src/game/network/lan_screen.rs b/crates/horizon-client/src/game/network/lan_screen.rs
+index 5301144..0175fb8 100644
+--- a/crates/horizon-client/src/game/network/lan_screen.rs
++++ b/crates/horizon-client/src/game/network/lan_screen.rs
+@@ -74,7 +74,7 @@ const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+ const HEADER: f32 = 33.0;
+ const FOOTER: f32 = 33.0;
+ /// The scrolled content: both grids, each padded by 8 and 8 apart.
+-const CONTENT: f32 = 218.0;
++const CONTENT: f32 = 242.0;
+ /// The category headings' tops (FocusableTextWidget, padding 4).
+ const GENERAL_TOP: f32 = 8.0;
+ const MULTIPLAYER_TOP: f32 = 145.0;
+@@ -100,6 +100,8 @@ enum Button {
+     Lan,
+     CommandAccess,
+     Force,
++    /// The LAN identity: how a guest's account is judged (offline+UUID, offline, online).
++    LanIdentity,
+     Apply,
+     Cancel,
+ }
+@@ -217,6 +219,7 @@ impl WorldOptions {
+             (Button::Lan, x, top + 166.0, 150.0),
+             (Button::CommandAccess, x, top + 190.0, 150.0),
+             (Button::Force, right, top + 190.0, 150.0),
++            (Button::LanIdentity, x, top + 214.0, 308.0),
+         ]
+     }
+     /// The footer's two buttons, centred in its 33 pixels (FrameLayout
+@@ -277,6 +280,13 @@ impl WorldOptions {
+                 "options.worldOptions.guest.force_game_mode",
+                 on_off(self.force || !self.lan || self.hardcore),
+             ),
++            Button::LanIdentity => labelled(
++                "horizon.extras.lan_identity",
++                Text::translate(
++                    crate::lan::identity::value_key(crate::lan::identity::mode()),
++                    &[],
++                ),
++            ),
+             Button::Apply => Text::translate("menu.multiplayerOptions.applyChanges", &[]),
+             Button::Cancel => Text::translate("gui.cancel", &[]),
+         }
+@@ -352,6 +362,16 @@ impl WorldOptions {
+                     labelled(key, on_off(!shown_force)),
+                 )
+             }
++            Button::LanIdentity => {
++                let key = "horizon.extras.lan_identity";
++                cycle(
++                    labelled(key, tr(
++                        crate::lan::identity::value_key(crate::lan::identity::mode()),
++                        &[],
++                    )),
++                    labelled(key, tr(&crate::lan::identity::next_value_key(false), &[])),
++                )
++            }
+             Button::Lock => {
+                 let message = tr(
+                     "gui.narrate.button",
+@@ -398,7 +418,7 @@ impl WorldOptions {
+             Button::CommandAccess => self.lan && self.cheats,
+             Button::Force => self.lan && !(self.guest_commands && self.cheats) && !self.hardcore,
+             Button::Apply => self.changed(),
+-            Button::Lan | Button::Cancel => true,
++            Button::Lan | Button::Cancel | Button::LanIdentity => true,
+         }
+     }
+ }
+@@ -1145,6 +1165,11 @@ impl Game<'_> {
+                             self.audio.play_button_click();
+                             return;
+                         }
++                        Button::LanIdentity => {
++                            crate::lan::identity::cycle(false);
++                            self.audio.play_button_click();
++                            return;
++                        }
+                         Button::CommandAccess => {
+                             o.guest_commands = !o.guest_commands;
+                             self.audio.play_button_click();
+@@ -1295,6 +1320,7 @@ impl Game<'_> {
+                 o.lan = !o.lan;
+                 o.port.focused = false;
+             }
++            Some(Button::LanIdentity) => crate::lan::identity::cycle(false),
+             Some(Button::CommandAccess) => o.guest_commands = !o.guest_commands,
+             Some(Button::Force) => o.force = !o.force,
+             Some(Button::Cancel) => {
+@@ -1607,6 +1633,7 @@ impl Game<'_> {
+                             o.lan = !o.lan;
+                             o.port.focused = false;
+                         }
++                        Button::LanIdentity => crate::lan::identity::cycle(false),
+                         Button::CommandAccess => o.guest_commands = !o.guest_commands,
+                         Button::Force => o.force = !o.force,
+                         Button::Cancel => {
 diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
 index ce25817..48e9380 100644
 --- a/crates/horizon-client/src/game/network/remote/mod.rs
@@ -19266,10 +19364,10 @@ index b5abc9b..ab0657a 100644
      // verifyLoginAndFinishConnectionSetup: PlayerList.canPlayerLogin, then
 diff --git a/crates/horizon-client/src/lan/identity.rs b/crates/horizon-client/src/lan/identity.rs
 new file mode 100644
-index 0000000..93a5e75
+index 0000000..02ae8f8
 --- /dev/null
 +++ b/crates/horizon-client/src/lan/identity.rs
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,198 @@
 +//! 局域网身份（房主侧）：进来的人要不要过会话验证，以及离线进来的人拿什么身份。
 +//! 行在 Horizon 设置 → 世界 → 多人游戏 这一组里（`horizon.extras.header.multiplayer`），
 +//! 值写在 `horizon-extras.txt` 的 `lanIdentity` 行：`query`（离线+UUID）、`offline`（纯离线）、
@@ -19348,6 +19446,21 @@ index 0000000..93a5e75
 +}
 +
 +/// 设置行：`horizon-extras.txt` 里的 `lanIdentity` 一行。
++/// 往后（或 `back` 往前）走一档并写回存档行。
++pub fn cycle(back: bool) {
++    set(next(mode(), back));
++}
++
++/// 一档的文案键（`horizon.extras.lan_identity.*`）。
++pub fn value_key(mode: Identity) -> &'static str {
++    label(mode)
++}
++
++/// 点一下之后那一档的文案键（给旁白说"点了会变成什么"）。
++pub fn next_value_key(back: bool) -> &'static str {
++    label(next(mode(), back))
++}
++
 +pub static STORE: Lines = Lines;
 +
 +pub struct Lines;
