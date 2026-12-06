@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..248afea
+index 0000000..b97e549
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,984 @@
+@@ -0,0 +1,983 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48307,7 +48307,7 @@ index 0000000..248afea
 +// 0x1079618 in this arm64 build is the table lookup EOS_Initialize's tail performs for "PlatformCrypto" (same table,
 +// same key, see 0x907ea0). Answering null before Initialize means the module was never registered at load time, so the
 +// gate can never pass no matter what the Java side does - that is a build/registration problem, not a bridge one.
-+static void ProbeCryptoRegistry(const char *tag) {
++__attribute__((unused)) static void ProbeCryptoRegistry(const char *tag) {
 +    Dl_info info{};
 +    if (!dladdr((void *)&EOS_Initialize, &info) || !info.dli_fbase) return;
 +    auto base = (uintptr_t)info.dli_fbase;
@@ -48585,7 +48585,6 @@ index 0000000..248afea
 +    // Ask the same questions whichever way Initialize answered: the answer to "which check said no" also tells us what
 +    // a successful run left uninitialised, which is what Platform_Create then trips over.
 +    if (r != EOS_Success && r != EOS_AlreadyConfigured) DumpJavaTrace();
-+    ProbeCryptoRegistry("after Initialize");
 +    ProbeInitGates();
 +    if (r == EOS_Success || r == EOS_AlreadyConfigured) {
 +        // Only now is the logging system alive; every earlier build configured it before Initialize and got
@@ -49926,10 +49925,10 @@ index 0000000..5abd4ca
 +}
 diff --git a/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
 new file mode 100644
-index 0000000..415f708
+index 0000000..eb9f3d6
 --- /dev/null
 +++ b/packaging/android/java/com/epicgames/mobile/eossdk/EOSSDK.java
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,241 @@
 +package com.epicgames.mobile.eossdk;
 +
 +import android.app.Activity;
@@ -50073,14 +50072,24 @@ index 0000000..415f708
 +        return "";
 +    }
 +
-+    /** The library's keychain (cached login data): plain preferences are enough for a session we own. */
++    /**
++     * The library's keychain (cached login data): plain preferences are enough for a session we own.
++     *
++     * <p>Never null: #220's log shows the native side answering EOS_UnexpectedError (2147483647) on the very first
++     * "check for existing DeviceId credentials", right after {@code FStringFromJString: !JavaString} - it converts the
++     * returned jstring unconditionally, so a missing entry has to be the empty string ("nothing cached"), not null.
++     */
 +    public static String Keychain_ReadValue(String key) {
 +        trace("Keychain_ReadValue");
 +        try {
 +            SharedPreferences preferences = keychain();
-+            return preferences == null ? null : preferences.getString(key, null);
++            if (preferences == null) {
++                return "";
++            }
++            String value = preferences.getString(key, null);
++            return value == null ? "" : value;
 +        } catch (Throwable t) {
-+            return null;
++            return "";
 +        }
 +    }
 +
