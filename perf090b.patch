@@ -47904,10 +47904,10 @@ index 0000000..b84ef25
 +}
 diff --git a/packaging/android/enderlink/native/src/pump.cpp b/packaging/android/enderlink/native/src/pump.cpp
 new file mode 100644
-index 0000000..cd93ed7
+index 0000000..934c3c5
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/pump.cpp
-@@ -0,0 +1,932 @@
+@@ -0,0 +1,974 @@
 +// enderlink-bridge: EOS init, commands from the game, state for the panel, the pump thread, start.
 +
 +#include "bridge.h"
@@ -48012,6 +48012,16 @@ index 0000000..cd93ed7
 +    if (!pc) return;
 +    // dladdr answers a different base for the same library in the same process (two crashes 0x6000 apart), so the
 +    // mapping is read from /proc/self/maps instead: start - file offset is the load bias, exactly.
++    // dladdr's base is the one the patch byte checks agree with; the /proc/self/maps start already includes the
++    // segment's file offset (0x6ec000 for the executable one), which put every offset 0x4000 off.
++    Dl_info info{};
++    if (dladdr(pc, &info) && info.dli_fbase) {
++        const char *slash = info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
++        snprintf(dst, cap, "pc=%p %s+0x%llx", pc,
++                 slash ? slash + 1 : (info.dli_fname ? info.dli_fname : "?"),
++                 (unsigned long long)((uintptr_t)pc - (uintptr_t)info.dli_fbase));
++        return;
++    }
 +    uintptr_t addr = (uintptr_t)pc;
 +    FILE *maps = fopen("/proc/self/maps", "re");
 +    if (maps) {
@@ -48033,12 +48043,39 @@ index 0000000..cd93ed7
 +    if (!dst[0]) snprintf(dst, cap, "pc=%p", pc);
 +}
 +
++// A frame-pointer walk, so a fault deep inside a vtable call still names the SDK code that got there: the frames are
++// built with them (every function saves x29), and reading two words per frame is safe enough inside a handler.
++static void DescribeStack(void *fp0, char *dst, size_t cap) {
++    dst[0] = 0;
++    size_t used = 0;
++    uintptr_t fp = (uintptr_t)fp0;
++    for (int i = 0; i < 10 && fp; i++) {
++        if (fp < 0x1000 || (fp & 7)) break;
++        uintptr_t next = *(uintptr_t *)fp;
++        uintptr_t lr = *(uintptr_t *)(fp + 8);
++        if (lr) {
++            Dl_info info{};
++            if (dladdr((void *)lr, &info) && info.dli_fbase) {
++                const char *slash = info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
++                int n = snprintf(dst + used, cap - used, " %s+0x%llx",
++                                 slash ? slash + 1 : (info.dli_fname ? info.dli_fname : "?"),
++                                 (unsigned long long)(lr - (uintptr_t)info.dli_fbase));
++                if (n <= 0 || (size_t)n >= cap - used) break;
++                used += (size_t)n;
++            }
++        }
++        if (next <= fp) break;
++        fp = next;
++    }
++}
++
 +static void CrashHandler(int sig, siginfo_t *info, void *ctx) {
 +    char where[192];
 +    void *pc = nullptr;
 +    void *lr = nullptr;
 +    void *x0 = nullptr, *x1 = nullptr, *x2 = nullptr, *x3 = nullptr;
-+    unsigned char b[8] = {0};
++    unsigned char b[16] = {0};
++    void *fp = nullptr;
 +    if (ctx) {
 +        auto *uc = (ucontext_t *)ctx;
 +        pc = (void *)uc->uc_mcontext.pc;
@@ -48047,19 +48084,24 @@ index 0000000..cd93ed7
 +        x1 = (void *)uc->uc_mcontext.regs[1];
 +        x2 = (void *)uc->uc_mcontext.regs[2];
 +        x3 = (void *)uc->uc_mcontext.regs[3];
++        fp = (void *)uc->uc_mcontext.regs[29];
 +        // The instruction that actually faulted, read from the mapping itself: a pc alone leaves an inlined caller and a
 +        // mid-loop load looking the same in the log.
 +        if (pc) memcpy(b, pc, sizeof b);
 +    }
++    char stack[512];
 +    DescribeFault(pc, where, sizeof where);
++    DescribeStack(fp, stack, sizeof stack);
 +    if (g_guardArmed) {
 +        g_guardArmed = 0;
-+        char buf[320];
++        char buf[1400];
 +        int n = snprintf(buf, sizeof buf,
-+                         "*** guarded call crashed: signal %d addr=%p %s x0=%p x1=%p x2=%p x3=%p "
-+                         "bytes=%02x%02x%02x%02x %02x%02x%02x%02x ***\n",
-+                         sig, info ? info->si_addr : nullptr, where, x0, x1, x2, x3,
-+                         b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
++                         "*** guarded call crashed: signal %d addr=%p %s lr=%p x0=%p x1=%p x2=%p x3=%p "
++                         "bytes=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x "
++                         "stack:%s ***\n",
++                         sig, info ? info->si_addr : nullptr, where, lr, x0, x1, x2, x3,
++                         b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
++                         b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15], stack);
 +        int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
 +        if (fd >= 0) {
 +            ssize_t w = write(fd, buf, (size_t)n);
@@ -48068,9 +48110,9 @@ index 0000000..cd93ed7
 +        }
 +        siglongjmp(g_guard, 1);
 +    }
-+    char buf[320];
-+    int n = snprintf(buf, sizeof buf, "*** CRASH signal %d addr=%p %s lr=%p ***\n", sig,
-+                     info ? info->si_addr : nullptr, where, lr);
++    char buf[1400];
++    int n = snprintf(buf, sizeof buf, "*** CRASH signal %d addr=%p %s lr=%p stack:%s ***\n", sig,
++                     info ? info->si_addr : nullptr, where, lr, stack);
 +    int fd = open(g_crashPath, O_WRONLY | O_APPEND | O_CREAT, 0600);
 +    if (fd >= 0) {
 +        ssize_t w = write(fd, buf, (size_t)n);
