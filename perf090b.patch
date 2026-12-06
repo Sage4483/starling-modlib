@@ -1,3 +1,100 @@
+diff --git a/crates/horizon-client-render/src/auth.rs b/crates/horizon-client-render/src/auth.rs
+index 6dcab55..282727c 100644
+--- a/crates/horizon-client-render/src/auth.rs
++++ b/crates/horizon-client-render/src/auth.rs
+@@ -9,9 +9,11 @@
+ use std::{
+     path::Path,
+     sync::{Arc, Mutex, PoisonError, RwLock},
+-    time::{Duration, SystemTime},
++    time::{Duration, Instant, SystemTime},
+ };
+ 
++use horizon_protocol::packets::login::Property;
++
+ /// MinecraftServicesEnvironment.PROD.
+ pub const DEFAULT_DISCOVERY: &str = "https://discovery.minecraftservices.com/minecraft/client";
+ /// A session file older than this is refused: it can't be replayed later.
+@@ -612,6 +614,79 @@ fn url_encode(text: &str) -> String {
+     out
+ }
+ 
++/// 离线房补全身份：按名字向 Mojang 要真 UUID 和签名的 `textures` 属性（不需要任何令牌）。
++/// 查不到（不是正版名、断网、超时）就返回 None，调用方退回离线 UUID。
++pub fn lookup_profile(name: &str) -> Option<(u128, Vec<Property>)> {
++    static CACHE: Mutex<Vec<(String, Instant, Option<(u128, Vec<Property>)>)>> =
++        Mutex::new(Vec::new());
++    if let Ok(cache) = CACHE.lock()
++        && let Some((_, at, value)) = cache
++            .iter()
++            .find(|(who, _, _)| who.eq_ignore_ascii_case(name))
++        && at.elapsed() < PROFILE_CACHE_AGE
++    {
++        return value.clone();
++    }
++    let value = fetch_profile(name);
++    if let Ok(mut cache) = CACHE.lock() {
++        cache.retain(|(who, _, _)| !who.eq_ignore_ascii_case(name));
++        cache.push((name.to_owned(), Instant::now(), value.clone()));
++        if cache.len() > 64 {
++            cache.remove(0);
++        }
++    }
++    value
++}
++
++/// A cached answer (a name that isn't a premium account too) is good for this long.
++const PROFILE_CACHE_AGE: Duration = Duration::from_secs(600);
++
++/// 名字 → 正版 UUID 和属性：`api.minecraftservices.com` 的查名口（备选 `api.mojang.com`），
++/// 再问 `sessionserver.mojang.com` 要带签名的 `textures`。四秒超时，失败就 None。
++fn fetch_profile(name: &str) -> Option<(u128, Vec<Property>)> {
++    let agent = ureq::AgentBuilder::new()
++        .timeout(Duration::from_secs(4))
++        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
++        .build();
++    let quoted = url_encode(name);
++    let lookups = [
++        format!("https://api.minecraftservices.com/minecraft/profile/lookup/name/{quoted}"),
++        format!("https://api.mojang.com/users/profiles/minecraft/{quoted}"),
++    ];
++    let id = lookups.iter().find_map(|url| {
++        let body = agent.get(url.as_str()).call().ok()?.into_string().ok()?;
++        let doc: serde_json::Value = serde_json::from_str(&body).ok()?;
++        doc.get("id")?.as_str().and_then(parse_uuid)
++    })?;
++    let url = format!("https://sessionserver.mojang.com/session/minecraft/profile/{id:032x}");
++    let body = agent.get(&url).call().ok()?.into_string().ok()?;
++    let doc: serde_json::Value = serde_json::from_str(&body).ok()?;
++    let uuid = doc
++        .get("id")
++        .and_then(serde_json::Value::as_str)
++        .and_then(parse_uuid)
++        .unwrap_or(id);
++    let properties = doc
++        .get("properties")
++        .and_then(serde_json::Value::as_array)
++        .map(|list| {
++            list.iter()
++                .filter_map(|property| {
++                    Some(Property {
++                        name: property.get("name")?.as_str()?.to_owned(),
++                        value: property.get("value")?.as_str()?.to_owned(),
++                        signature: property
++                            .get("signature")
++                            .and_then(serde_json::Value::as_str)
++                            .map(str::to_owned),
++                    })
++                })
++                .collect::<Vec<_>>()
++        })
++        .unwrap_or_default();
++    Some((uuid, properties))
++}
++
+ /// The session service's verify endpoint, asked by an online-mode server
+ /// whether `name` joined with `server_hash` (and from `ip`, when the server
+ /// prevents proxy connections). `Ok(None)`: it didn't, or the service said
 diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
 index e67abc4..b577ef1 100644
 --- a/crates/horizon-client-render/src/hud.rs
@@ -748,6 +845,38 @@ index b76b11e..0000000
 -        assert_eq!(seen.len(), 49);
 -    }
 -}
+diff --git a/crates/horizon-client/assets/horizon/lang/en_us.json b/crates/horizon-client/assets/horizon/lang/en_us.json
+index bb615f6..f9ab9d9 100644
+--- a/crates/horizon-client/assets/horizon/lang/en_us.json
++++ b/crates/horizon-client/assets/horizon/lang/en_us.json
+@@ -550,6 +550,11 @@
+   "horizon.extras.own_name_tag.tooltip": "Shows your name above your head in third person, as other players see it. Hidden when the server hides your team's names or you're invisible.",
+   "horizon.extras.hide_block_particles.tooltip": "Hides the debris particles that burst from a broken block and crumble off the one you mine. Other particles stay.",
+   "horizon.extras.auto_reconnect.tooltip": "Rejoins a server after a lost connection or a restart, never after a kick or ban.",
++  "horizon.extras.lan_identity": "LAN identity",
++  "horizon.extras.lan_identity.query": "Offline + UUID",
++  "horizon.extras.lan_identity.offline": "Offline only",
++  "horizon.extras.lan_identity.online": "Verified",
++  "horizon.extras.lan_identity.tooltip": "How a hosted world takes its guests: Offline + UUID lets anyone join and gives a premium name its real UUID and skin; Offline only always uses the offline identity; Verified checks every guest's session and refuses offline accounts.",
+   "horizon.extras.ui_sound_reserve.tooltip": "Sounds in the world leave 16 of the 247 sound channels free, so a flood of them (a big explosion) can't silence menu clicks.",
+   "horizon.extras.music_page.tooltip": "Music & Sounds gets a Music... page: play any built-in track now, or turn one off so the game stops picking it. Nothing changes until you turn a track off.",
+   "horizon.extras.mouse_tweaks.tooltip": "Right-drag places one per slot, left-drag gathers the held item, Shift + left-drag moves every slot.",
+diff --git a/crates/horizon-client/assets/horizon/lang/zh_cn.json b/crates/horizon-client/assets/horizon/lang/zh_cn.json
+index 4751f7e..e2842b3 100644
+--- a/crates/horizon-client/assets/horizon/lang/zh_cn.json
++++ b/crates/horizon-client/assets/horizon/lang/zh_cn.json
+@@ -550,6 +550,11 @@
+   "horizon.extras.own_name_tag.tooltip": "在第三人称视角中把名字显示在头顶，与其它玩家看到的一致。当服务器隐藏团队名字或你处于隐身状态时不显示。",
+   "horizon.extras.hide_block_particles.tooltip": "隐藏方块被破坏时迸出的碎屑粒子，以及挖掘时掉落的碎屑。其它粒子仍会显示。",
+   "horizon.extras.auto_reconnect.tooltip": "连接中断或服务器重启后自动重新加入，被踢出或封禁后不会。",
++  "horizon.extras.lan_identity": "局域网身份",
++  "horizon.extras.lan_identity.query": "离线+UUID",
++  "horizon.extras.lan_identity.offline": "纯离线",
++  "horizon.extras.lan_identity.online": "在线验证",
++  "horizon.extras.lan_identity.tooltip": "开房时怎么收人：离线+UUID 谁都能进，名字是正版名就用真 UUID 和真皮肤；纯离线一律给离线身份；在线验证会核对每个人的会话，离线号会被拒。",
+   "horizon.extras.ui_sound_reserve.tooltip": "世界中的声音会为界面音效留出 247 个声道中的 16 个，这样大量声音（比如一次大爆炸）不会把菜单点击音挤掉。",
+   "horizon.extras.music_page.tooltip": "“音乐与声音”中会多出一个“音乐…”页面：可以立即播放任意内置曲目，或关闭某一首让游戏不再选用它。在你关闭曲目之前不会有任何变化。",
+   "horizon.extras.mouse_tweaks.tooltip": "右键拖动每次放一个物品，左键拖动合并手持物品，Shift + 左键拖动移动所有槽位。",
 diff --git a/crates/horizon-client/src/android.rs b/crates/horizon-client/src/android.rs
 index 27c4fa2..86782bd 100644
 --- a/crates/horizon-client/src/android.rs
@@ -17269,10 +17398,17 @@ index 0000000..0c0f8de
 +    }
 +}
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index ebef6bf..ed0d686 100644
+index ebef6bf..61305a5 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
-@@ -119,6 +119,61 @@ pub mod points {
+@@ -1,5 +1,6 @@
+ //! The playable game loop: streaming world, player simulation at 20 ticks/s,
+ //! block interaction, inventory and HUD.
++
+ use key_codes::{
+     container_key_clones, drop_held_behind_dialog, follow_named_keymap, gameplay_has_keyboard,
+     glfw_button, glfw_modifiers, keyboard_button,
+@@ -119,6 +120,61 @@ pub mod points {
  }
  mod host;
  mod native_hooks;
@@ -17823,6 +17959,24 @@ index 5021a8f..cf21a14 100644
              "appleskin", "gamma", "shulker", "freecam",
          ] {
              usages.push(root.to_owned());
+diff --git a/crates/horizon-client/src/game/interface/dedicated/mod.rs b/crates/horizon-client/src/game/interface/dedicated/mod.rs
+index 55db5c8..a8eaff0 100644
+--- a/crates/horizon-client/src/game/interface/dedicated/mod.rs
++++ b/crates/horizon-client/src/game/interface/dedicated/mod.rs
+@@ -1281,6 +1281,13 @@ impl Game<'_> {
+             })),
+             gate: Some(gate),
+             online,
++            // 专用服务器的口径跟着 online-mode 走：开了就验会话，没开就是纯离线，
++            // 不做「离线+UUID」的补全（那是给自己开的局域网房用的）。
++            identity: if props.online_mode {
++                horizon_client::lan::Identity::Online
++            } else {
++                horizon_client::lan::Identity::Offline
++            },
+             forwarding_secret,
+             arrivals: transfers.as_ref().map(|t| t.expected.clone()),
+             log: Some(NetLog {
 diff --git a/crates/horizon-client/src/game/interface/enderlink_autojoin.rs b/crates/horizon-client/src/game/interface/enderlink_autojoin.rs
 new file mode 100644
 index 0000000..ea2cc6d
@@ -18038,6 +18192,18 @@ index dabd158..40b94e3 100644
          // Starling: the old hook, for the mods made for it (native_compat.rs).
          self.native_hud(batch, &mut corners);
          // 投影：物品栏上方那一行“创建/摆放”提示。
+diff --git a/crates/horizon-client/src/game/interface/player_hooks.rs b/crates/horizon-client/src/game/interface/player_hooks.rs
+index add95ae..95862a9 100644
+--- a/crates/horizon-client/src/game/interface/player_hooks.rs
++++ b/crates/horizon-client/src/game/interface/player_hooks.rs
+@@ -20,6 +20,7 @@ use std::sync::Arc;
+ /// Registers the hooks of the Horizon parts still in this crate (cosmetics: spec #14091 step 5
+ /// moves them out). Before the hooks are sealed.
+ pub(crate) fn register() {
++    crate::lan::identity::register();
+     if let Err(e) = super::cosmetics::register() {
+         log::error!("Cosmetics: their hooks came too late: {e}");
+     }
 diff --git a/crates/horizon-client/src/game/mobs/creatures/projectile_targets.rs b/crates/horizon-client/src/game/mobs/creatures/projectile_targets.rs
 index dbc5149..08b582c 100644
 --- a/crates/horizon-client/src/game/mobs/creatures/projectile_targets.rs
@@ -18867,7 +19033,7 @@ index 7d86401..0fcab62 100644
      }
      pub(super) fn set_locator(&self, terrain: Option<Arc<VanillaTerrain>>) {
 diff --git a/crates/horizon-client/src/game/world/integrated.rs b/crates/horizon-client/src/game/world/integrated.rs
-index 7497fae..a1b8f32 100644
+index 7497fae..857509e 100644
 --- a/crates/horizon-client/src/game/world/integrated.rs
 +++ b/crates/horizon-client/src/game/world/integrated.rs
 @@ -159,6 +159,30 @@ impl Integrated {
@@ -18920,6 +19086,21 @@ index 7497fae..a1b8f32 100644
  }
  enum Publish {
      Open(TcpListener, LanSettings),
+@@ -969,7 +1005,13 @@ impl Game<'_> {
+             // No network until it is opened to the LAN; the memory connection
+             // is not compressed (`Connection.isMemoryConnection`).
+             listen: false,
+-            online: horizon_client::lan::OnlineMode::lan(),
++            // 设置里的「局域网身份」：在线验证才做会话检查；另外两档一律不验，离线+UUID
++            // 在登录时按名字向 Mojang 补真 UUID 和皮肤。
++            online: match horizon_client::lan::identity::mode() {
++                horizon_client::lan::Identity::Online => horizon_client::lan::OnlineMode::lan(),
++                _ => None,
++            },
++            identity: horizon_client::lan::identity::mode(),
+             // Registered local seats share this computer; the vanilla LAN capacity still
+             // applies to other connections when the world is published.
+             bypasses_limit: Some(Arc::new(move |uuid| {
 diff --git a/crates/horizon-client/src/game/world/levels.rs b/crates/horizon-client/src/game/world/levels.rs
 index b1f2653..179773a 100644
 --- a/crates/horizon-client/src/game/world/levels.rs
@@ -19062,6 +19243,265 @@ index 563505c..a28a3fc 100644
              }
          }
      }
+diff --git a/crates/horizon-client/src/lan/conn.rs b/crates/horizon-client/src/lan/conn.rs
+index b5abc9b..ab0657a 100644
+--- a/crates/horizon-client/src/lan/conn.rs
++++ b/crates/horizon-client/src/lan/conn.rs
+@@ -1111,7 +1111,15 @@ fn serve_login(
+                     .unwrap_or_default();
+                 (owner_uuid, properties)
+             }
+-            None => (offline_uuid(&hello.name), Vec::new()),
++            // 局域网的客人按设置里的「局域网身份」给身份：离线+UUID 会向 Mojang 查正版
++            // 身份（真 UUID 和签名的皮肤属性），查不到才退回离线 UUID；纯离线一律离线。
++            None => match shared.config.identity {
++                super::Identity::Query => match crate::auth::lookup_profile(&hello.name) {
++                    Some((uuid, properties)) => (uuid, properties),
++                    None => (offline_uuid(&hello.name), Vec::new()),
++                },
++                _ => (offline_uuid(&hello.name), Vec::new()),
++            },
+         },
+     };
+     // verifyLoginAndFinishConnectionSetup: PlayerList.canPlayerLogin, then
+diff --git a/crates/horizon-client/src/lan/identity.rs b/crates/horizon-client/src/lan/identity.rs
+new file mode 100644
+index 0000000..376344c
+--- /dev/null
++++ b/crates/horizon-client/src/lan/identity.rs
+@@ -0,0 +1,183 @@
++//! 局域网身份（房主侧）：进来的人要不要过会话验证，以及离线进来的人拿什么身份。
++//! 行在 Horizon 设置 → 世界 → 多人游戏 这一组里（`horizon.extras.header.multiplayer`），
++//! 值写在 `horizon-extras.txt` 的 `lanIdentity` 行：`query`（离线+UUID）、`offline`（纯离线）、
++//! `online`（在线验证）。
++
++use super::Identity;
++use horizon_hooks::pages::{Act, Label, Page, Place, Row};
++use horizon_hooks::settings::Store;
++use std::sync::atomic::{AtomicU8, Ordering};
++
++/// 设置行的键，也是存档行里冒号前的名字。
++pub const KEY: &str = "lanIdentity";
++
++/// 设置行的标签（`horizon.extras.lan_identity`）与三档的值。
++const LABEL: &str = "horizon.extras.lan_identity";
++const TOOLTIP: &str = "horizon.extras.lan_identity.tooltip";
++const VALUE_QUERY: &str = "horizon.extras.lan_identity.query";
++const VALUE_OFFLINE: &str = "horizon.extras.lan_identity.offline";
++const VALUE_ONLINE: &str = "horizon.extras.lan_identity.online";
++
++/// 当前选择：0 离线+UUID、1 纯离线、2 在线验证。默认 0。
++static MODE: AtomicU8 = AtomicU8::new(0);
++
++/// The identity a LAN world gives its guests now.
++pub fn mode() -> Identity {
++    match MODE.load(Ordering::Relaxed) {
++        1 => Identity::Offline,
++        2 => Identity::Online,
++        _ => Identity::Query,
++    }
++}
++
++fn set(mode: Identity) {
++    MODE.store(
++        match mode {
++            Identity::Query => 0,
++            Identity::Offline => 1,
++            Identity::Online => 2,
++        },
++        Ordering::Relaxed,
++    );
++}
++
++fn text(mode: Identity) -> &'static str {
++    match mode {
++        Identity::Query => "query",
++        Identity::Offline => "offline",
++        Identity::Online => "online",
++    }
++}
++
++fn parse(value: &str) -> Option<Identity> {
++    match value.trim() {
++        "query" => Some(Identity::Query),
++        "offline" => Some(Identity::Offline),
++        "online" => Some(Identity::Online),
++        _ => None,
++    }
++}
++
++fn label(mode: Identity) -> &'static str {
++    match mode {
++        Identity::Query => VALUE_QUERY,
++        Identity::Offline => VALUE_OFFLINE,
++        Identity::Online => VALUE_ONLINE,
++    }
++}
++
++/// 下一档（`back` 是 Shift 点，往回走一档）。
++fn next(mode: Identity, back: bool) -> Identity {
++    match (mode, back) {
++        (Identity::Query, false) | (Identity::Online, true) => Identity::Offline,
++        (Identity::Offline, false) | (Identity::Query, true) => Identity::Online,
++        (Identity::Online, false) | (Identity::Offline, true) => Identity::Query,
++    }
++}
++
++/// 设置行：`horizon-extras.txt` 里的 `lanIdentity` 一行。
++pub static STORE: Lines = Lines;
++
++pub struct Lines;
++
++impl Store for Lines {
++    fn file(&self) -> &'static str {
++        "horizon-extras.txt"
++    }
++    fn owns(&self, key: &str) -> bool {
++        key == KEY
++    }
++    fn load(&self, _key: &str, value: &str) {
++        if let Some(mode) = parse(value) {
++            set(mode);
++        }
++    }
++    fn save(&self, line: &mut dyn FnMut(&str, &str)) {
++        line(KEY, text(mode()));
++    }
++    fn is_default(&self) -> bool {
++        mode() == Identity::default()
++    }
++}
++
++/// 那一行本身：点在「多人游戏」组里，按一下往后走一档，Shift 点往回。
++pub static SECTION: Section = Section;
++
++pub struct Section;
++
++impl Page for Section {
++    fn id(&self) -> &'static str {
++        "horizon-client.lan_identity"
++    }
++    fn title(&self) -> &'static str {
++        "horizon.extras.header.multiplayer"
++    }
++    fn place(&self) -> Place {
++        Place::Extras
++    }
++    fn rows(&self, rows: &mut Vec<Row>) {
++        rows.push(Row::Cycle {
++            label: LABEL,
++            value: Label::Key(label(mode())),
++        });
++    }
++    fn act(&self, row: usize, act: Act) {
++        if row != 0 {
++            return;
++        }
++        match act {
++            Act::Press => set(next(mode(), false)),
++            Act::PressBack => set(next(mode(), true)),
++            _ => {}
++        }
++    }
++    fn tooltip(&self, row: usize) -> Option<Label> {
++        (row == 0).then_some(Label::Key(TOOLTIP))
++    }
++}
++
++/// 登记设置行与它的存档行（`player_hooks::register`，钩子封闭之前）。
++pub(crate) fn register() {
++    if let Err(e) = horizon_hooks::settings::register(&STORE) {
++        log::error!("LAN identity: its settings came too late: {e}");
++    }
++    if let Err(e) = horizon_hooks::pages::register(&SECTION) {
++        log::error!("LAN identity: its row came too late: {e}");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_row_cycles_three_ways_and_defaults_to_query() {
++        let section = &SECTION;
++        assert_eq!(mode(), Identity::Query);
++        section.act(0, Act::Press);
++        assert_eq!(mode(), Identity::Offline);
++        section.act(0, Act::Press);
++        assert_eq!(mode(), Identity::Online);
++        section.act(0, Act::Press);
++        assert_eq!(mode(), Identity::Query);
++        section.act(0, Act::PressBack);
++        assert_eq!(mode(), Identity::Online);
++        set(Identity::Query);
++    }
++
++    #[test]
++    fn its_line_round_trips() {
++        set(Identity::Offline);
++        let mut line = String::new();
++        STORE.save(&mut |key, value| {
++            line = format!("{key}:{value}");
++        });
++        assert_eq!(line, "lanIdentity:offline");
++        set(Identity::Query);
++        STORE.load(KEY, "online");
++        assert_eq!(mode(), Identity::Online);
++        STORE.load(KEY, "sideways");
++        assert_eq!(mode(), Identity::Online);
++        set(Identity::Query);
++    }
++}
+diff --git a/crates/horizon-client/src/lan/mod.rs b/crates/horizon-client/src/lan/mod.rs
+index 7490dd4..f2a0531 100644
+--- a/crates/horizon-client/src/lan/mod.rs
++++ b/crates/horizon-client/src/lan/mod.rs
+@@ -24,6 +24,7 @@ pub mod command_suggestions;
+ pub mod commands;
+ pub mod conn;
+ pub mod containers;
++pub mod identity;
+ pub mod data;
+ pub mod discovery;
+ mod effect_meta;
+@@ -187,6 +188,19 @@ pub type LoginGate =
+ 
+ /// online-mode=true: the key pair the server made at startup
+ /// (MinecraftServer.initializeKeyPair) and how players are verified.
++/// 局域网房对进来的人的身份口径：设置里「世界 → 多人游戏 → 局域网身份」那一行
++/// （[`identity`]），只在 `NetConfig::online` 为 None 时起作用。
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Identity {
++    /// 不验证会话；能向 Mojang 查到正版身份就用真 UUID 和皮肤，查不到用离线 UUID。
++    #[default]
++    Query,
++    /// 纯离线：一律离线 UUID，不带皮肤属性。
++    Offline,
++    /// 原版：房主登录了就对每个进来的人做会话验证。
++    Online,
++}
++
+ pub struct OnlineMode {
+     pub key: horizon_protocol::rsa::RsaPrivateKey,
+     /// The public key as X.509 (PublicKey.getEncoded), sent in the hello.
+@@ -274,6 +288,8 @@ pub struct NetConfig {
+     pub gate: Option<LoginGate>,
+     /// Online mode: players are authenticated (a LAN world's when its host is signed in).
+     pub online: Option<Arc<OnlineMode>>,
++    /// 局域网身份（设置的「局域网身份」行）：`online` 为 None 时，离线进来的人拿什么身份。
++    pub identity: Identity,
+     /// Behind a Velocity proxy: the secret its forwarded player information is signed with. Only an offline
+     /// server (the proxy authenticates) uses it; without it a login is the plain offline one.
+     pub forwarding_secret: Option<Vec<u8>>,
+@@ -354,6 +370,7 @@ impl NetConfig {
+             bypasses_limit: None,
+             gate: None,
+             online: None,
++            identity: Identity::Offline,
+             forwarding_secret: None,
+             arrivals: None,
+             log: None,
 diff --git a/crates/horizon-client/src/lib.rs b/crates/horizon-client/src/lib.rs
 index 4adb49b..cecaf8a 100644
 --- a/crates/horizon-client/src/lib.rs
@@ -47014,6 +47454,7 @@ index 0000000..3edad05
 +#endif /* #ifndef RC_INVOKED */
 diff --git a/packaging/android/enderlink/native/src/bridge.h b/packaging/android/enderlink/native/src/bridge.h
 new file mode 100644
+index 0000000..c41c3cc
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/bridge.h
 @@ -0,0 +1,229 @@
@@ -47248,6 +47689,7 @@ new file mode 100644
 +bool StartImpl();
 diff --git a/packaging/android/enderlink/native/src/core.cpp b/packaging/android/enderlink/native/src/core.cpp
 new file mode 100644
+index 0000000..2f74142
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/core.cpp
 @@ -0,0 +1,241 @@
@@ -47627,6 +48069,7 @@ index 0000000..449dc75
 +}
 diff --git a/packaging/android/enderlink/native/src/host.cpp b/packaging/android/enderlink/native/src/host.cpp
 new file mode 100644
+index 0000000..55e7cd6
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/host.cpp
 @@ -0,0 +1,119 @@
@@ -49203,6 +49646,7 @@ index 0000000..0d5550b
 +}
 diff --git a/packaging/android/enderlink/native/src/tunnel.cpp b/packaging/android/enderlink/native/src/tunnel.cpp
 new file mode 100644
+index 0000000..8d5ea9e
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/tunnel.cpp
 @@ -0,0 +1,315 @@
@@ -49523,6 +49967,7 @@ new file mode 100644
 +}
 diff --git a/packaging/android/enderlink/native/src/version.h b/packaging/android/enderlink/native/src/version.h
 new file mode 100644
+index 0000000..4d441bf
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/version.h
 @@ -0,0 +1,27 @@
@@ -49555,6 +50000,7 @@ new file mode 100644
 +}
 diff --git a/packaging/android/enderlink/native/src/worlds.cpp b/packaging/android/enderlink/native/src/worlds.cpp
 new file mode 100644
+index 0000000..26063c0
 --- /dev/null
 +++ b/packaging/android/enderlink/native/src/worlds.cpp
 @@ -0,0 +1,297 @@
