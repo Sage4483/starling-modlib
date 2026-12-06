@@ -19266,7 +19266,7 @@ index b5abc9b..ab0657a 100644
      // verifyLoginAndFinishConnectionSetup: PlayerList.canPlayerLogin, then
 diff --git a/crates/horizon-client/src/lan/identity.rs b/crates/horizon-client/src/lan/identity.rs
 new file mode 100644
-index 0000000..376344c
+index 0000000..93a5e75
 --- /dev/null
 +++ b/crates/horizon-client/src/lan/identity.rs
 @@ -0,0 +1,183 @@
@@ -19409,7 +19409,7 @@ index 0000000..376344c
 +}
 +
 +/// 登记设置行与它的存档行（`player_hooks::register`，钩子封闭之前）。
-+pub(crate) fn register() {
++pub fn register() {
 +    if let Err(e) = horizon_hooks::settings::register(&STORE) {
 +        log::error!("LAN identity: its settings came too late: {e}");
 +    }
