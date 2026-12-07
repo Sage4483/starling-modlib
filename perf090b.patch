@@ -51095,7 +51095,7 @@ index 07d9d0e..3885821 100644
  
  impl PayloadReceiver {
 +    /// Starling: a receiver that admits a peer's payloads and does nothing with them,
-+    /// for a declaration that exists only so another side's channel negotiates.
++    /// for a declaration this side accepts only so another side's channel negotiates.
 +    pub fn silent(owner: &'static str) -> Self {
 +        struct Silent;
 +        impl IPayloadHandler for Silent {
@@ -51120,13 +51120,12 @@ index 07d9d0e..3885821 100644
          self.owner
 --- a/crates/horizon-client/src/raw_payloads.rs
 +++ b/crates/horizon-client/src/raw_payloads.rs
-@@ -64,6 +64,22 @@
+@@ -64,6 +64,21 @@
      }
  }
  
 +/// Starling: the clientbound play payloads a Sunrise room's built-in GeckoLib declares.
-+/// Their absence refuses the join (`payload_negotiation`'s `Mismatch::Missing`), so this
-+/// side declares them and keeps them silent until an animation engine fills them.
++/// They arrive on a peer-declared channel this side accepts but does not yet animate.
 +const GECKOLIB_COMPAT: [&str; 6] = [
 +    "geckolib:entity_anim_trigger",
 +    "geckolib:stop_triggered_entity_anim",
@@ -51143,21 +51142,7 @@ index 07d9d0e..3885821 100644
  /// One installation's immutable declaration snapshot, shared by its connections.
  pub struct Local {
      pub manifest: Manifest,
-@@ -120,6 +136,13 @@
-                 )
-                 .map_err(|error| error.to_string())?;
-         }
-+        // Starling: declare the GeckoLib channels a Sunrise room offers, so the
-+        // payload negotiation has something to match and the join is not refused.
-+        for id in GECKOLIB_COMPAT {
-+            manifest
-+                .register(RegistrationPhase::Play, id, Flow::ToClient, "1", false)
-+                .map_err(|error| error.to_string())?;
-+        }
-         let manifest = manifest.finish().map_err(|error| error.to_string())?;
-         // Raw channels are a server's plugin-channel policy: a client sends none.
-         let raw: HashMap<_, _> = match side {
-@@ -224,18 +247,23 @@
+@@ -224,18 +239,23 @@
                      Phase::Play => PayloadProtocol::Play,
                  };
                  Some(
@@ -51172,8 +51157,8 @@ index 07d9d0e..3885821 100644
 +                        registry.handler(entry.id(), protocol, side.incoming())
 +                    }) {
 +                        Some(receiver) => receiver,
-+                        // Starling: a GeckoLib compat declaration has no engine handler;
-+                        // it is accepted only so the peer's channel negotiates.
++                        // Starling: a GeckoLib channel arrives from the peer; nothing on
++                        // this side animates yet, so accept it without a handler.
 +                        None if is_geckolib_compat(entry.id()) => {
 +                            PayloadReceiver::silent("geckolib")
 +                        }
@@ -51190,3 +51175,45 @@ index 07d9d0e..3885821 100644
                  )
              } else {
                  None
+--- a/crates/horizon-protocol/src/payload_negotiation.rs
++++ b/crates/horizon-protocol/src/payload_negotiation.rs
+@@ -378,6 +378,13 @@
+         Ok(())
+     }
+ }
++/// Starling: the GeckoLib channels a Sunrise room declares and this side runs no engine for.
++/// Their names may be declared by the peer alone, or carry a version this side never minted,
++/// so a GeckoLib id is admitted as the peer stated it instead of refusing the join.
++fn is_geckolib_compat(id: &str) -> bool {
++    id.starts_with("geckolib:")
++}
++
+ fn intersect(local: &Manifest, peer: &Manifest) -> Result<Vec<Entry>, Error> {
+     let l: BTreeMap<_, _> = local
+         .entries
+@@ -399,8 +406,12 @@
+             _ => None,
+         };
+         if let Some(reason) = mismatch {
+-            // Optional permits absence, not contradictory declarations at both ends.
+-            if b.is_some() || !a.optional {
++            if is_geckolib_compat(a.id.as_str()) {
++                if let Some(b) = b {
++                    accepted.push((*b).clone());
++                }
++            } else if b.is_some() || !a.optional {
++                // Optional permits absence, not contradictory declarations at both ends.
+                 return Err(Error::Incompatible {
+                     phase: a.phase,
+                     id: a.id.clone(),
+@@ -415,6 +426,10 @@
+     }
+     for (key, b) in &p {
+         if !l.contains_key(key) && !b.optional {
++            if is_geckolib_compat(b.id.as_str()) {
++                accepted.push((*b).clone());
++                continue;
++            }
+             return Err(Error::Incompatible {
+                 phase: b.phase,
+                 id: b.id.clone(),
