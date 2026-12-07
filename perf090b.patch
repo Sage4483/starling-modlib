@@ -51088,6 +51088,7 @@ index 07d9d0e..3885821 100644
          displayPreferences = new DisplayPreferences(this);
          // Made here, on the UI thread: the game reads and writes it from its own.
          clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+diff --git a/crates/horizon-mod-vocab/src/parts/payloads.rs b/crates/horizon-mod-vocab/src/parts/payloads.rs
 --- a/crates/horizon-mod-vocab/src/parts/payloads.rs
 +++ b/crates/horizon-mod-vocab/src/parts/payloads.rs
 @@ -48,6 +48,27 @@
@@ -51118,6 +51119,7 @@ index 07d9d0e..3885821 100644
      /// The receiving mod's id, for diagnostics.
      pub fn owner(&self) -> &'static str {
          self.owner
+diff --git a/crates/horizon-client/src/raw_payloads.rs b/crates/horizon-client/src/raw_payloads.rs
 --- a/crates/horizon-client/src/raw_payloads.rs
 +++ b/crates/horizon-client/src/raw_payloads.rs
 @@ -64,6 +64,21 @@
@@ -51175,6 +51177,7 @@ index 07d9d0e..3885821 100644
                  )
              } else {
                  None
+diff --git a/crates/horizon-protocol/src/payload_negotiation.rs b/crates/horizon-protocol/src/payload_negotiation.rs
 --- a/crates/horizon-protocol/src/payload_negotiation.rs
 +++ b/crates/horizon-protocol/src/payload_negotiation.rs
 @@ -378,6 +378,13 @@
