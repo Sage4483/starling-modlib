@@ -1,0 +1,174 @@
+name: build-090-hmod
+
+
+# The stock v0.9.0 game with the wasm mod channel open again, under its own package name and
+# certificate so it installs beside the all-mods build. The channel is what `0004` restores:
+# the APK carries `horizon-wasm-std.wasm` and `preparer::put_wasm_std` puts it where
+# `horizon-mod-wasm`'s loader reads it, instead of `remove_wasm_std` deleting it on every start.
+#
+# No mod is compiled in. A `.hmod` a player copies into `horizon-mods/` is read from there:
+# `horizon_mod_package::find` takes `.hmod` files and folders with `horizon-mod.toml`.
+#
+# Chinese UI comes from `full090.patch` (assets/horizon/lang/zh_cn.json, launcher/lang/zh.json)
+# and the CJK faces in the kit, both applied here as the all-mods line applies them.
+
+on: [push, workflow_dispatch]
+
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: swap
+        run: |
+          set -e
+          where=/mnt
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; fi
+          sudo fallocate -l 10G "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      - name: prepare
+        run: |
+          set -ex
+          test -f kit090full.zip || (echo "NO kit090full.zip IN REPO ROOT"; exit 1)
+          test -f perf090b.patch || (echo "NO perf090b.patch IN REPO ROOT"; exit 1)
+          rm -rf /tmp/kit && mkdir -p /tmp/kit
+          unzip -o kit090full.zip -d /tmp/kit
+          curl -L -o /tmp/src.tar.gz "https://codeload.github.com/starling-client/starling/tar.gz/refs/tags/v0.9.0"
+          tar xzf /tmp/src.tar.gz
+          mv starling-0.9.0 starling
+          cd starling
+          git init -q .
+          git config user.email build@local
+          git config user.name build
+          git apply --verbose -p1 /tmp/kit/full090.patch
+          git apply --verbose -p1 /tmp/kit/schematic090.patch
+          git apply --verbose -p1 ../perf090b.patch
+          cp /tmp/kit/CJK-Regular.ttf /tmp/kit/CJK-Medium.ttf /tmp/kit/CJK-Bold.ttf crates/horizon-theme/fonts/
+          mkdir -p packaging/android/wasm-std
+          cp ../horizon-wasm-std.wasm packaging/android/wasm-std/horizon-wasm-std.wasm
+          ls -l packaging/android/wasm-std/
+          # Our two: the variant's package name/certificate, and the wasm channel.
+          git apply --verbose -p1 ../0003-hmod-variant.patch
+          git apply --verbose -p1 ../0004-open-wasm-channel.patch
+          # What this build must be, checked, not assumed.
+          grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
+          grep -q 'pub fn put_wasm_std' crates/horizon-client/src/preparer.rs
+          grep -q 'crate::preparer::put_wasm_std();' crates/horizon-client/src/android.rs
+          grep -q 'horizon-wasm-std.wasm' packaging/android/build_apk.py
+          ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
+          test -f crates/horizon-client/assets/horizon/lang/zh_cn.json
+          test -f launcher/lang/zh.json
+          ls -l crates/horizon-theme/fonts/
+          sed -i 's/^codegen-units = 1$/codegen-units = 256/' Cargo.toml
+          git add -A
+          git commit -qm "kernel 0.9.0 + zh + wasm channel"
+          git rev-parse --short HEAD
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: rust
+        working-directory: starling
+        run: |
+          chmod +x tools/ci/rustup_install.sh
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: starling
+
+      - name: sdk
+        run: |
+          set -e
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
+
+      - name: the game and the mod API as dylibs
+        working-directory: starling
+        run: |
+          set -e
+          python3 tools/android_native_sdk.py prepare
+          cargo metadata --format-version 1 > /dev/null
+          git add -A
+          git -c user.name=build -c user.email=build@local commit -qm "android native sdk prepared"
+          git status --porcelain
+
+      - name: certificate
+        run: |
+          set -e
+          if [ -n "${{ secrets.HMOD_KEYSTORE_B64 }}" ]; then
+            echo "using the hmod certificate from the repository secret"
+            echo "${{ secrets.HMOD_KEYSTORE_B64 }}" | base64 -d > /tmp/hmod.keystore
+            echo "HORIZON_ANDROID_KEY_ALIAS=starling-hmod" >> $GITHUB_ENV
+            echo "HORIZON_ANDROID_STORE_PASSWORD=${{ secrets.HMOD_STORE_PASSWORD }}" >> $GITHUB_ENV
+            echo "HORIZON_ANDROID_KEY_PASSWORD=${{ secrets.HMOD_KEY_PASSWORD }}" >> $GITHUB_ENV
+          else
+            echo "::warning::no HMOD_KEYSTORE_B64 secret; making a throwaway certificate (this build installs beside others, but a later build will not update it)"
+            keytool -genkeypair -keystore /tmp/hmod.keystore -storepass hmodpass -keypass hmodpass \
+              -alias starling-hmod -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Starling hmod, OU=WASM sandbox line, O=Sage4483"
+            echo "HORIZON_ANDROID_KEY_ALIAS=starling-hmod" >> $GITHUB_ENV
+            echo "HORIZON_ANDROID_STORE_PASSWORD=hmodpass" >> $GITHUB_ENV
+            echo "HORIZON_ANDROID_KEY_PASSWORD=hmodpass" >> $GITHUB_ENV
+          fi
+          echo "HORIZON_ANDROID_KEYSTORE=/tmp/hmod.keystore" >> $GITHUB_ENV
+
+      - name: build
+        env:
+          PROFILE: fast
+        run: |
+          set -ex
+          java -version
+          rustc -V
+          cd starling
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile fast --hmod
+          ls -la target/android/
+          python3 - <<'PY'
+          import glob, zipfile
+          apks = sorted(glob.glob('target/android/*.apk'))
+          assert apks, 'no APK'
+          apk = apks[-1]
+          names = zipfile.ZipFile(apk).namelist()
+          print(apk)
+          want = ['assets/horizon-wasm-std.wasm', 'AndroidManifest.xml']
+          missing = [w for w in want if w not in names]
+          if missing:
+              raise SystemExit(f'the APK is missing {missing}')
+          libs = [n for n in names if n.startswith('lib/arm64-v8a/')]
+          print(len(libs), 'libraries')
+          for need in ('libhorizon_android.so', 'libhorizon_core.so',
+                       'libhorizon_mod_host.so', 'libhorizon_mod_runtime.so'):
+              if f'lib/arm64-v8a/{need}' not in names:
+                  raise SystemExit(f'missing {need}')
+          print('assets/horizon-wasm-std.wasm in the APK:', zipfile.ZipFile(apk).getinfo('assets/horizon-wasm-std.wasm').file_size, 'bytes')
+          PY
+
+      - name: name it
+        run: |
+          set -e
+          mkdir -p /tmp/out
+          apk=$(ls starling/target/android/*.apk | tail -1)
+          cp "$apk" "/tmp/out/Starling-0.9.0-hmod-arm64.apk"
+          ls -l /tmp/out
+          sha256sum /tmp/out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-hmod-090
+          path: /tmp/out/*.apk
+          if-no-files-found: error
+          retention-days: 30
