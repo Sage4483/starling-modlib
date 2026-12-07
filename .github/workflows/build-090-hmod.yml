@@ -164,10 +164,15 @@ jobs:
               raise SystemExit(f'the APK is missing {missing}')
           libs = [n for n in names if n.startswith('lib/arm64-v8a/')]
           print(len(libs), 'libraries')
-          for need in ('libhorizon_android.so', 'libhorizon_core.so',
-                       'libhorizon_mod_host.so', 'libhorizon_mod_runtime.so'):
-              if f'lib/arm64-v8a/{need}' not in names:
-                  raise SystemExit(f'missing {need}')
+          for n in libs:
+              print('  ', n, zipfile.ZipFile(apk).getinfo(n).file_size, 'bytes')
+          # The game is one Rust library, LIBRARY = "horizon_android": horizon-mod-host,
+          # -runtime and -core are crates linked into it, not .so of their own.
+          if 'lib/arm64-v8a/libhorizon_android.so' not in names:
+              raise SystemExit('missing lib/arm64-v8a/libhorizon_android.so')
+          game = zipfile.ZipFile(apk).getinfo('lib/arm64-v8a/libhorizon_android.so').file_size
+          if game < 60 << 20:
+              raise SystemExit(f'libhorizon_android.so is only {game} bytes, expected the whole game')
           print('assets/horizon-wasm-std.wasm in the APK:', zipfile.ZipFile(apk).getinfo('assets/horizon-wasm-std.wasm').file_size, 'bytes')
           PY
 
