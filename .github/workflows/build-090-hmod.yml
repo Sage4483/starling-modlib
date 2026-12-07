@@ -68,8 +68,12 @@ jobs:
           git apply --verbose -p1 ../0003-hmod-variant.patch
           git apply --verbose -p1 ../0004-open-wasm-channel.patch
           git apply --verbose -p1 ../0005-bundled-java-and-mirror.patch
+          # Its own game folder (/sdcard/StarlingHmod): installed beside the release, it must
+          # not write the release's saves, options and mods.
+          git apply --verbose -p1 ../0006-hmod-game-folder.patch
           # What this build must be, checked, not assumed.
           grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
+          grep -q 'id.endsWith(".hmod") ? "StarlingHmod"' packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
           grep -q 'pub fn put_wasm_std' crates/horizon-client/src/preparer.rs
           grep -q 'crate::preparer::put_wasm_std();' crates/horizon-client/src/android.rs
           grep -q 'horizon-wasm-std.wasm' packaging/android/build_apk.py
