@@ -51220,3 +51220,77 @@ diff --git a/crates/horizon-protocol/src/payload_negotiation.rs b/crates/horizon
              return Err(Error::Incompatible {
                  phase: b.phase,
                  id: b.id.clone(),
+diff --git a/crates/horizon-client/src/raw_payloads.rs b/crates/horizon-client/src/raw_payloads.rs
+index cabfeec..0abd05a 100644
+--- a/crates/horizon-client/src/raw_payloads.rs
++++ b/crates/horizon-client/src/raw_payloads.rs
+@@ -79,6 +79,18 @@ fn is_geckolib_compat(id: &str) -> bool {
+     GECKOLIB_COMPAT.contains(&id)
+ }
+ 
++/// Carried by the patched client alone: the build checks the library of the APK for it, so an
++/// APK that still refuses a Sunrise room cannot be handed out as one that accepts it.
++const GECKOLIB_GATE: &str = "sgc-geckolib-gate-v3";
++
++#[allow(dead_code)]
++#[used]
++static GECKOLIB_GATE_NAMES: (&str, &str) = (GECKOLIB_GATE, GECKOLIB_COMPAT[2]);
++
++// The protocol's half of the tolerance sits in another crate. When that hunk was not compiled
++// this name does not resolve and the build fails here, before an APK is made.
++const _: fn(&str) -> bool = horizon_protocol::payload_negotiation::is_geckolib_compat;
++
+ /// One installation's immutable declaration snapshot, shared by its connections.
+ pub struct Local {
+     pub manifest: Manifest,
+diff --git a/crates/horizon-protocol/src/payload_negotiation.rs b/crates/horizon-protocol/src/payload_negotiation.rs
+index 3e29f03..a9979b9 100644
+--- a/crates/horizon-protocol/src/payload_negotiation.rs
++++ b/crates/horizon-protocol/src/payload_negotiation.rs
+@@ -381,7 +381,7 @@ impl Negotiation {
+ /// Starling: the GeckoLib channels a Sunrise room declares and this side runs no engine for.
+ /// Their names may be declared by the peer alone, or carry a version this side never minted,
+ /// so a GeckoLib id is admitted as the peer stated it instead of refusing the join.
+-fn is_geckolib_compat(id: &str) -> bool {
++pub fn is_geckolib_compat(id: &str) -> bool {
+     id.starts_with("geckolib:")
+ }
+ 
+diff --git a/packaging/android/native_build.sh b/packaging/android/native_build.sh
+index 244c438..0ec1327 100755
+--- a/packaging/android/native_build.sh
++++ b/packaging/android/native_build.sh
+@@ -115,6 +115,19 @@ echo "native_build: build $key of $commit with $(ls "$work/mods" | tr '\n' ' ')"
+ "$tools/bin/horizon-mixins" apply --workspace "$work/source" --mods "$work/mods" \
+   --out "$work/stage"
+ 
++# The geckolib tolerance is a patch of Starling's own source: horizon-mixins writes the tree that
++# is compiled, so here, before Cargo, is where its absence has to stop the build.
++for check in \
++  "crates/horizon-client/src/raw_payloads.rs:GECKOLIB_COMPAT" \
++  "crates/horizon-client/src/raw_payloads.rs:sgc-geckolib-gate-v3" \
++  "crates/horizon-protocol/src/payload_negotiation.rs:pub fn is_geckolib_compat" \
++  "crates/horizon-mod-vocab/src/parts/payloads.rs:pub fn silent(owner: &'static str)"; do
++  file=${check%%:*}
++  needle=${check#*:}
++  grep -qF "$needle" "$work/stage/$file" \
++    || fail "kernel patch lost in the stage: $needle is not in $file"
++done
++
+ # Into the build folder: a file whose bytes changed gets the time of now (no -t), one that did not
+ # keeps its time, so Cargo recompiles what changed even when the commit is older than the last
+ # build. horizon-android's manifest goes back to building android_lib.rs.
+@@ -130,6 +143,13 @@ rm -f "$build"/target/android/starling-*.apk
+ (cd "$build" && python3 packaging/android/build_apk.py --abi "$abi" --profile "$profile" $variant \
+   ${NATIVE_LIBRARY_ONLY:+--library-only})
+ 
++mod_host=$(find "$build/target" -name libhorizon_mod_host.so -print -quit)
++[ -n "$mod_host" ] || fail "no libhorizon_mod_host.so was built"
++grep -aqF "sgc-geckolib-gate-v3" "$mod_host" \
++  || fail "the geckolib tolerance is not in $mod_host: the patched source was not compiled"
++grep -aqF "geckolib:block_entity_anim_trigger" "$mod_host" \
++  || fail "the geckolib payload list is not in $mod_host: the patched source was not compiled"
++
+ library=$build/target/android/libhorizon_android.so
+ cp "$library" "$out/libhorizon_android.so"
+ [ -n "${NATIVE_LIBRARY_ONLY:-}" ] || cp "$build"/target/android/starling-*-"$abi".apk "$out/"
