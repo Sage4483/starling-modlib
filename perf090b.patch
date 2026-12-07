@@ -51088,3 +51088,105 @@ index 07d9d0e..3885821 100644
          displayPreferences = new DisplayPreferences(this);
          // Made here, on the UI thread: the game reads and writes it from its own.
          clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+--- a/crates/horizon-mod-vocab/src/parts/payloads.rs
++++ b/crates/horizon-mod-vocab/src/parts/payloads.rs
+@@ -48,6 +48,27 @@
+ }
+ 
+ impl PayloadReceiver {
++    /// Starling: a receiver that admits a peer's payloads and does nothing with them,
++    /// for a declaration that exists only so another side's channel negotiates.
++    pub fn silent(owner: &'static str) -> Self {
++        struct Silent;
++        impl IPayloadHandler for Silent {
++            fn handle(
++                &self,
++                _: crate::PayloadBytes,
++                _: &mut dyn crate::IPayloadContext,
++            ) -> Result<(), crate::PayloadHandleError> {
++                Ok(())
++            }
++        }
++        Self {
++            handler: Arc::new(Silent),
++            owner,
++            thread: HandlerThread::Main,
++            owner_index: usize::MAX,
++        }
++    }
++
+     /// The receiving mod's id, for diagnostics.
+     pub fn owner(&self) -> &'static str {
+         self.owner
+--- a/crates/horizon-client/src/raw_payloads.rs
++++ b/crates/horizon-client/src/raw_payloads.rs
+@@ -64,6 +64,22 @@
+     }
+ }
+ 
++/// Starling: the clientbound play payloads a Sunrise room's built-in GeckoLib declares.
++/// Their absence refuses the join (`payload_negotiation`'s `Mismatch::Missing`), so this
++/// side declares them and keeps them silent until an animation engine fills them.
++const GECKOLIB_COMPAT: [&str; 6] = [
++    "geckolib:entity_anim_trigger",
++    "geckolib:stop_triggered_entity_anim",
++    "geckolib:block_entity_anim_trigger",
++    "geckolib:stop_triggered_block_entity_anim",
++    "geckolib:singleton_anim_trigger",
++    "geckolib:stop_triggered_singleton_anim",
++];
++
++fn is_geckolib_compat(id: &str) -> bool {
++    GECKOLIB_COMPAT.contains(&id)
++}
++
+ /// One installation's immutable declaration snapshot, shared by its connections.
+ pub struct Local {
+     pub manifest: Manifest,
+@@ -120,6 +136,13 @@
+                 )
+                 .map_err(|error| error.to_string())?;
+         }
++        // Starling: declare the GeckoLib channels a Sunrise room offers, so the
++        // payload negotiation has something to match and the join is not refused.
++        for id in GECKOLIB_COMPAT {
++            manifest
++                .register(RegistrationPhase::Play, id, Flow::ToClient, "1", false)
++                .map_err(|error| error.to_string())?;
++        }
+         let manifest = manifest.finish().map_err(|error| error.to_string())?;
+         // Raw channels are a server's plugin-channel policy: a client sends none.
+         let raw: HashMap<_, _> = match side {
+@@ -224,18 +247,23 @@
+                     Phase::Play => PayloadProtocol::Play,
+                 };
+                 Some(
+-                    self.registry
+-                        .as_ref()
+-                        .and_then(|registry| {
+-                            registry.handler(entry.id(), protocol, side.incoming())
+-                        })
+-                        .ok_or_else(|| {
+-                            format!(
++                    match self.registry.as_ref().and_then(|registry| {
++                        registry.handler(entry.id(), protocol, side.incoming())
++                    }) {
++                        Some(receiver) => receiver,
++                        // Starling: a GeckoLib compat declaration has no engine handler;
++                        // it is accepted only so the peer's channel negotiates.
++                        None if is_geckolib_compat(entry.id()) => {
++                            PayloadReceiver::silent("geckolib")
++                        }
++                        None => {
++                            return Err(format!(
+                                 "payload {} ({:?}) has no enabled receiving handler",
+                                 entry.id(),
+                                 entry.phase()
+-                            )
+-                        })?,
++                            ));
++                        }
++                    },
+                 )
+             } else {
+                 None
