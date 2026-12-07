@@ -57,14 +57,26 @@ jobs:
           mkdir -p packaging/android/wasm-std
           cp ../horizon-wasm-std.wasm packaging/android/wasm-std/horizon-wasm-std.wasm
           ls -l packaging/android/wasm-std/
+          # The Java runtime the first start would download: in the APK instead. Same bytes the
+          # pinned hash names (crates/starling-account/src/java.rs), checked here.
+          mkdir -p packaging/android/jre
+          curl -sSL --retry 3 -o packaging/android/jre/jre25-android-arm64.tar.xz \
+            "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre25/jre25-android-arm64.tar.xz"
+          echo "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37  packaging/android/jre/jre25-android-arm64.tar.xz" | sha256sum -c -
+          ls -l packaging/android/jre/
           # Our two: the variant's package name/certificate, and the wasm channel.
           git apply --verbose -p1 ../0003-hmod-variant.patch
           git apply --verbose -p1 ../0004-open-wasm-channel.patch
+          git apply --verbose -p1 ../0005-bundled-java-and-mirror.patch
           # What this build must be, checked, not assumed.
           grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
           grep -q 'pub fn put_wasm_std' crates/horizon-client/src/preparer.rs
           grep -q 'crate::preparer::put_wasm_std();' crates/horizon-client/src/android.rs
           grep -q 'horizon-wasm-std.wasm' packaging/android/build_apk.py
+          grep -q 'pub fn put_java_runtime' crates/horizon-client/src/preparer.rs
+          grep -q 'crate::preparer::put_java_runtime();' crates/horizon-client/src/android.rs
+          grep -q 'bmclapi2.bangbang93.com' crates/starling-account/src/files.rs
+          grep -q 'fn archive_is' crates/starling-account/src/java.rs
           ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
           test -f crates/horizon-client/assets/horizon/lang/zh_cn.json
           test -f launcher/lang/zh.json
@@ -144,7 +156,9 @@ jobs:
           apk = apks[-1]
           names = zipfile.ZipFile(apk).namelist()
           print(apk)
-          want = ['assets/horizon-wasm-std.wasm', 'AndroidManifest.xml']
+          want = ['assets/horizon-wasm-std.wasm',
+                  'assets/jre25-android-arm64.tar.xz',
+                  'AndroidManifest.xml']
           missing = [w for w in want if w not in names]
           if missing:
               raise SystemExit(f'the APK is missing {missing}')
