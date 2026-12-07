@@ -1,0 +1,32 @@
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -42,7 +42,8 @@
+ # StarlingPreview) and its own sign-in and game files. Preview is what starling-client/starling's
+ # CI builds, signed with that repository's test key: the release key stays out of it.
+ DEV_SUFFIX = ".dev"
+-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
++VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview"),
++            "hmod": (".hmod", " hmod")}
+ VERSION_NAME = "0.9.0"
+ VERSION_CODE = 14
+ MIN_SDK = 26  # AAudio (cpal)
+@@ -521,6 +522,10 @@
+         "--preview", action="store_true",
+         help=f"Starling Preview ({APPLICATION_ID}{VARIANTS['preview'][0]}), the organisation's CI build",
+     )
++    parser.add_argument(
++        "--hmod", action="store_true",
++        help=f"Starling hmod ({APPLICATION_ID}{VARIANTS['hmod'][0]}), WASM 沙箱线，与全模组包共存安装",
++    )
+     parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
+     args = parser.parse_args()
+     triple, _, _ = TARGETS[args.abi]
+@@ -559,7 +564,7 @@
+         # builds (--library-only) don't need one.
+         shutil.copyfile(built, out / f"lib{LIBRARY}-symbols.so")
+ 
+-    variant = "dev" if args.dev else "preview" if args.preview else None
++    variant = "dev" if args.dev else "preview" if args.preview else "hmod" if args.hmod else None
+     link_resources(
+         tool(build_tools, "aapt2"), android_jar, out, assets(out, args.abi), variant, args.abi
+     )

@@ -1,0 +1,61 @@
+--- a/crates/horizon-client/src/preparer.rs
++++ b/crates/horizon-client/src/preparer.rs
+@@ -318,10 +318,28 @@
+     }
+ }
+ 
+-/// The std the wasm mods linked against, which earlier versions put in the app's own files: gone
+-/// with the wasm mods (Starling runs none since 2026-11-20).
+-pub fn remove_wasm_std() {
+-    let _ = std::fs::remove_file(crate::logging::private_home().join("horizon-wasm-std.wasm"));
++/// The std the wasm mods linked against, put where the loader reads it (`HORIZON_PRIVATE`;
++/// `horizon-mod-wasm`'s `load` reads it from there). The APK carries it in its assets, so a mod a
++/// player copies into the mods folder needs nothing beside it.
++pub fn put_wasm_std() {
++    let Some(bytes) = crate::platform::asset("horizon-wasm-std.wasm") else {
++        log::warn!("Horizon: the APK carries no horizon-wasm-std.wasm; wasm mods will be refused");
++        return;
++    };
++    let stamp = format!("{}-{:08x}", bytes.len(), crc32(&bytes));
++    let home = crate::logging::private_home();
++    let target = home.join("horizon-wasm-std.wasm");
++    let marker = home.join(".horizon-wasm-std");
++    if std::fs::read_to_string(&marker).ok().as_deref() == Some(&stamp) && target.is_file() {
++        return;
++    }
++    match std::fs::create_dir_all(&home)
++        .and_then(|()| std::fs::write(&target, &bytes))
++        .and_then(|()| std::fs::write(&marker, &stamp))
++    {
++        Ok(()) => log::info!("Horizon: wasm std put in {}", target.display()),
++        Err(e) => log::warn!("Horizon: wasm std could not be put in {}: {e}", target.display()),
++    }
+ }
+ 
+ /// CRC-32 (IEEE), to tell one skin from the next.
+--- a/crates/horizon-client/src/android.rs
++++ b/crates/horizon-client/src/android.rs
+@@ -1671,7 +1671,7 @@
+     if let Err(error) = platform() {
+         panic!("Horizon: {error}");
+     }
+-    crate::preparer::remove_wasm_std();
++    crate::preparer::put_wasm_std();
+     register_friends();
+     start(crate::entry::prepare());
+     finish_and_exit()
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -343,6 +343,12 @@
+     zip_folder(HERE.parent / "lowbudget" / "pack", folder / "lowbudget.zip")
+     zip_folder(HERE.parent / "shaderpacks" / "starling-visuals", folder / "StarlingVisuals.zip")
+     shutil.copyfile(folder / "StarlingVisuals.zip", out / "StarlingVisuals.zip")
++    # The std the wasm mods link against: `preparer::put_wasm_std` puts it where the loader reads it,
++    # so a mod a player copies into the mods folder needs nothing beside it.
++    wasm_std = HERE / "wasm-std" / "horizon-wasm-std.wasm"
++    if not wasm_std.is_file():
++        sys.exit(f"build_apk: {wasm_std} missing; build it with `cargo run -p cargo-horizon-mod -- wasm-std {wasm_std}`")
++    shutil.copyfile(wasm_std, folder / "horizon-wasm-std.wasm")
+     return folder
+ 
+ 
