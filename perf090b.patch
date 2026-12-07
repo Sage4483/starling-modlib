@@ -51294,3 +51294,31 @@ index 244c438..0ec1327 100755
  library=$build/target/android/libhorizon_android.so
  cp "$library" "$out/libhorizon_android.so"
  [ -n "${NATIVE_LIBRARY_ONLY:-}" ] || cp "$build"/target/android/starling-*-"$abi".apk "$out/"
+--- a/crates/horizon-client/src/game/bots/bedrock_miner_extra.rs	2026-12-08 00:14:26.223583000 +0800
++++ b/crates/horizon-client/src/game/bots/bedrock_miner_extra.rs	2026-12-08 00:14:26.281170000 +0800
+@@ -1,4 +1,4 @@
+-// 基岩破坏器（Bedrock Miner Extra 的 Starling 版）v1.0.0
++// 基岩破坏器（Bedrock Miner Extra 的 Starling 版）v1.0.1
+ //
+ // 原版 Java 版（bedrock-miner-extra）的机制：在基岩旁边放一个活塞、朝基岩，用拉杆/红石火把
+ // 通电，然后把活塞挖掉；客户端在那一瞬间补发「新活塞朝基岩 + 断电」的包，让服务端把活塞头
+@@ -21,11 +21,15 @@
+ 
+ /// 模组 id：模组列表里那一行、`horizon-native.json` 与 `horizon-mixin.toml` 三处一致。
+ pub const ID: &str = "bedrock_miner_extra";
+-pub const VERSION: &str = "1.0.0";
+-pub const DESCRIPTION: &str = "对着基岩的活塞被挖掉后，自动补放新活塞、断开拉杆，让基岩消失";
++pub const VERSION: &str = "1.0.1";
++pub const DESCRIPTION: &str = "对着基岩 / 末地传送门框架的活塞被挖掉后，自动补放新活塞、断开拉杆，让目标方块消失";
+ 
+-/// 能被破掉的方块：原版白名单里的基岩，外加深层加固石（同样挖不动）。
+-const WHITELIST: &[&str] = &["minecraft:bedrock", "minecraft:reinforced_deepslate"];
++/// 能被破掉的方块：原版白名单里的基岩、深层加固石，外加末地传送门框架。
++const WHITELIST: &[&str] = &[
++    "minecraft:bedrock",
++    "minecraft:reinforced_deepslate",
++    "minecraft:end_portal_frame",
++];
+ 
+ /// 一次待处理的破基岩动作，由钩子在挖掘当 tick 记下、下一 tick 执行。
+ #[derive(Clone, Copy)]
