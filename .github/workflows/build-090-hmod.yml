@@ -180,7 +180,20 @@ jobs:
         run: |
           set -e
           mkdir -p /tmp/out
-          apk=$(ls starling/target/android/*.apk | tail -1)
+          # Not `ls *.apk | tail -1`: build_apk.py leaves unsigned.apk, aligned.apk and
+          # base.apk beside the signed one, and `unsigned.apk` sorts last. Take the signed
+          # file by name, and prove it carries a signature before uploading it.
+          apk=starling/target/android/starling-hmod-0.9.0-arm64-v8a.apk
+          test -f "$apk"
+          python3 - "$apk" <<'PYEOF'
+          import sys
+          data = open(sys.argv[1], 'rb').read()
+          signed = b'APK Sig Block 42' in data
+          manifest = b'META-INF/' in data
+          if not (signed or manifest):
+              sys.exit(f'{sys.argv[1]} carries no signature (no APK Signing Block, no META-INF)')
+          print(sys.argv[1], len(data), 'bytes, v2/v3 block:', signed, 'v1 META-INF:', manifest)
+          PYEOF
           cp "$apk" "/tmp/out/Starling-0.9.0-hmod-arm64.apk"
           ls -l /tmp/out
           sha256sum /tmp/out/*.apk
