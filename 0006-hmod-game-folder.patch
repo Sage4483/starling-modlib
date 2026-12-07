@@ -1,0 +1,25 @@
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -161,8 +161,10 @@
+     private volatile boolean drawn;
+ 
+     /** Shared storage's Starling folder when the player allowed the app to use it, else null:
+-     *  StarlingDev for Starling Dev (build_apk.py --dev) and StarlingPreview for Starling Preview
+-     *  (--preview), which keep out of the release's. */
++     *  StarlingDev for Starling Dev (build_apk.py --dev), StarlingPreview for Starling Preview
++     *  (--preview) and StarlingHmod for the hmod build (--hmod), which keep out of the release's.
++     *  Every one of them is a separate folder: two builds installed side by side must not write
++     *  one set of saves, options and mods. */
+     static String sharedFolder(Context context) {
+         boolean allowed = Build.VERSION.SDK_INT >= 30
+                 ? Environment.isExternalStorageManager()
+@@ -170,7 +172,8 @@
+                         == PackageManager.PERMISSION_GRANTED;
+         String id = context.getPackageName();
+         String name = id.endsWith(".dev") ? "StarlingDev"
+-                : id.endsWith(".preview") ? "StarlingPreview" : "Starling";
++                : id.endsWith(".preview") ? "StarlingPreview"
++                : id.endsWith(".hmod") ? "StarlingHmod" : "Starling";
+         return allowed
+                 ? new File(Environment.getExternalStorageDirectory(), name).getPath()
+                 : null;
