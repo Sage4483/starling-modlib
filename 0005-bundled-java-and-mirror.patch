@@ -1,0 +1,209 @@
+--- a/crates/starling-account/src/files.rs
++++ b/crates/starling-account/src/files.rs
+@@ -53,13 +53,53 @@
+     pub resources: String,
+ }
+ 
++/// A Chinese mirror of Mojang's servers (BMCLAPI), which Android builds use so a phone in China
++/// fetches the game at the speed its connection has rather than at Mojang's from afar. Same bytes:
++/// every file is checked against the sha1 the version file names.
++const MIRROR: &str = "https://bmclapi2.bangbang93.com";
++const MIRROR_ASSETS: &str = "https://bmclapi2.bangbang93.com/assets";
++
+ impl Sources {
+     pub fn live() -> Self {
+-        Self {
+-            meta: "https://piston-meta.mojang.com".into(),
+-            resources: "https://resources.download.minecraft.net".into(),
++        #[cfg(target_os = "android")]
++        {
++            Self {
++                meta: MIRROR.into(),
++                resources: MIRROR_ASSETS.into(),
++            }
++        }
++        #[cfg(not(target_os = "android"))]
++        {
++            Self {
++                meta: "https://piston-meta.mojang.com".into(),
++                resources: "https://resources.download.minecraft.net".into(),
++            }
++        }
++    }
++}
++
++/// `url` fetched from the mirror Android builds use. The version file is Mojang's and names
++/// Mojang's servers; only the host changes, the path stays the same.
++#[cfg(target_os = "android")]
++fn mirrored(url: &str) -> String {
++    for (from, to) in [
++        ("https://piston-meta.mojang.com", MIRROR),
++        ("https://piston-data.mojang.com", MIRROR),
++        ("https://launcher.mojang.com", MIRROR),
++        ("https://launchermeta.mojang.com", MIRROR),
++        ("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/maven"),
++        ("https://resources.download.minecraft.net", MIRROR_ASSETS),
++    ] {
++        if let Some(rest) = url.strip_prefix(from) {
++            return format!("{to}{rest}");
+         }
+     }
++    url.to_owned()
++}
++
++#[cfg(not(target_os = "android"))]
++fn mirrored(url: &str) -> String {
++    url.to_owned()
+ }
+ 
+ /// Which files to fetch beyond the version JSON and the client jar.
+@@ -285,7 +325,7 @@
+             ));
+         }
+         Ok(Item {
+-            url: url.into(),
++            url: mirrored(url),
+             path,
+             sha1: sha1.into(),
+             size: d["size"].as_u64().unwrap_or(0),
+@@ -313,7 +353,7 @@
+                 continue;
+             }
+             items.push(Item {
+-                url: url.into(),
++                url: mirrored(url),
+                 path: root.join("libraries").join(path),
+                 sha1: sha1.into(),
+                 size: artifact["size"].as_u64().unwrap_or(0),
+@@ -333,7 +373,7 @@
+         let data = match std::fs::read(&index_path) {
+             Ok(data) if sha1_hex(&data) == sha1 => data,
+             _ => {
+-                let data = fetch_checked(url, sha1, "the asset index")?;
++                let data = fetch_checked(&mirrored(url), sha1, "the asset index")?;
+                 write_file(&index_path, &data)?;
+                 data
+             }
+--- a/crates/starling-account/src/java.rs
++++ b/crates/starling-account/src/java.rs
+@@ -70,13 +70,39 @@
+     let parent = dir.parent().ok_or("the runtime's folder has no parent")?;
+     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+     let archive = dir.with_extension("tar.xz");
+-    fetch(runtime, &archive, progress, cancelled)?;
++    // The APK carries the runtime: a phone with it puts the archive here before this runs
++    // (`preparer::put_java_runtime`), so the first start unpacks instead of downloading 38 MB.
++    if archive_is(runtime, &archive) {
++        progress(runtime.size, runtime.size);
++    } else {
++        fetch(runtime, &archive, progress, cancelled)?;
++    }
+     let unpacked = unpack(&archive, dir);
+     let _ = std::fs::remove_file(&archive);
+     unpacked?;
+     std::fs::write(dir.join(INSTALLED), runtime.sha256).map_err(|e| e.to_string())
+ }
+ 
++/// Whether `path` is already the archive `runtime` names, whole and unaltered.
++fn archive_is(runtime: &Runtime, path: &Path) -> bool {
++    let Ok(mut file) = std::fs::File::open(path) else {
++        return false;
++    };
++    if file.metadata().map(|m| m.len()).unwrap_or(0) != runtime.size {
++        return false;
++    }
++    let mut hasher = Sha256::new();
++    let mut buffer = vec![0; 1 << 16];
++    loop {
++        match file.read(&mut buffer) {
++            Ok(0) => break,
++            Ok(n) => hasher.update(&buffer[..n]),
++            Err(_) => return false,
++        }
++    }
++    format!("{:x}", hasher.finalize()) == runtime.sha256
++}
++
+ /// The archive into `path`, through a `.part` file, checked as it streams; tried again from the
+ /// start when the network drops ([`crate::files::retrying`]).
+ fn fetch(
+--- a/crates/horizon-client/src/preparer.rs
++++ b/crates/horizon-client/src/preparer.rs
+@@ -318,6 +318,39 @@
+     }
+ }
+ 
++/// The Java runtime the APK carries (`jre25-android-arm64.tar.xz` in its assets), put where
++/// `starling_account::java::install` looks for the archive before it downloads one: the first start
++/// on a phone then unpacks 38 MB instead of fetching it all. The size is checked here and the hash
++/// by `java::install` itself, so a stale asset or a torn copy falls back to the download.
++pub fn put_java_runtime() {
++    let Some(runtime) = starling_account::java::android_runtime(std::env::consts::ARCH) else {
++        return;
++    };
++    let Some(bytes) = crate::platform::asset("jre25-android-arm64.tar.xz") else {
++        return;
++    };
++    if bytes.len() as u64 != runtime.size {
++        log::warn!(
++            "Horizon: the APK's Java runtime is {} bytes, not {}; the first start will download it",
++            bytes.len(),
++            runtime.size
++        );
++        return;
++    }
++    let home = home();
++    let target = home.join("jre25.tar.xz");
++    if std::fs::metadata(&target).is_ok_and(|m| m.len() == runtime.size) {
++        return;
++    }
++    match std::fs::create_dir_all(&home).and_then(|()| std::fs::write(&target, &bytes)) {
++        Ok(()) => log::info!("Horizon: the APK's Java runtime put in {}", target.display()),
++        Err(e) => log::warn!(
++            "Horizon: the APK's Java runtime could not be put in {}: {e}",
++            target.display()
++        ),
++    }
++}
++
+ /// The std the wasm mods linked against, put where the loader reads it (`HORIZON_PRIVATE`;
+ /// `horizon-mod-wasm`'s `load` reads it from there). The APK carries it in its assets, so a mod a
+ /// player copies into the mods folder needs nothing beside it.
+--- a/crates/horizon-client/src/android.rs
++++ b/crates/horizon-client/src/android.rs
+@@ -1671,6 +1671,7 @@
+     if let Err(error) = platform() {
+         panic!("Horizon: {error}");
+     }
++    crate::preparer::put_java_runtime();
+     crate::preparer::put_wasm_std();
+     register_friends();
+     start(crate::entry::prepare());
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -350,6 +350,15 @@
+     if not wasm_std.is_file():
+         sys.exit(f"build_apk: {wasm_std} missing; build it with `cargo run -p cargo-horizon-mod -- wasm-std {wasm_std}`")
+     shutil.copyfile(wasm_std, folder / "horizon-wasm-std.wasm")
++    # The Java runtime the first start would otherwise download (38 MB from GitHub): putting it in
++    # the APK means a phone in China unpacks it instead (`preparer::put_java_runtime`,
++    # `starling_account::java::install`). Left out when the file is not staged, and then the
++    # download as before.
++    jre = HERE / "jre" / "jre25-android-arm64.tar.xz"
++    if jre.is_file():
++        shutil.copyfile(jre, folder / jre.name)
++    else:
++        print("build_apk: no jre25-android-arm64.tar.xz staged; the first start will download it")
+     return folder
+ 
+ 
+@@ -448,6 +457,9 @@
+         "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
+         "--version-code", VERSION_CODE, "--version-name", version_name(variant),
+         *debug,
++        # The Java runtime in assets is already xz'd: deflating it again costs build time and
++        # buys nothing.
++        "-0", ".xz",
+         "-A", assets,
+         *sorted(compiled.glob("*.flat")),
+     )
