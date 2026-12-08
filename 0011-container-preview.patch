@@ -1,0 +1,351 @@
+diff --git a/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs b/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
+index 64b005b..5dde62f 100644
+--- a/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
++++ b/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
+@@ -11,26 +11,92 @@ impl Game<'_> {
+         self.fire_gui_layer_draw(layer, draw);
+     }
+ 
+-    /// The lines wasm mods left (`mod_api::hud_lines`), at the screen's bottom-left corner: the
+-    /// oldest lowest, each on its own line above the last. A wasm mod cannot draw, so this is
+-    /// where what it says reaches the screen.
++    /// What wasm mods asked the corner to show: a container's slots (`mod_api::hud_lines::panel_now`)
++    /// with the lines above them. A wasm mod cannot draw, so the corner is drawn here, for it.
+     fn draw_sandbox_hud(&self, draw: &mut HudBatch) {
+         let lines = mod_api::hud_lines::drawable();
+-        if lines.is_empty() {
++        let panel = mod_api::hud_lines::panel_now();
++        if lines.is_empty() && panel.is_none() {
+             return;
+         }
+         let [_, height] = self.native_size(draw);
+         let x = 6.0;
+         let line_height = 10.0;
+-        let mut y = height - 6.0 - line_height;
+-        // Drawn from the bottom up, so the first line a mod left is the lowest and the newest is
+-        // read last, where the corner has room.
++        let mut y = height - 6.0;
++        if let Some(panel) = panel {
++            y = self.draw_sandbox_panel(draw, x, y, &panel);
++        }
++        // The lines sit above the panel, the first a mod left lowest.
+         for (text, argb) in &lines {
+-            self.native_text(draw, text, [x, y], *argb, true);
+             y -= line_height;
+             if y < 0.0 {
+                 break;
+             }
++            self.native_text(draw, text, [x, y], *argb, true);
++        }
++    }
++
++    /// The container's panel, its bottom edge at `bottom`: the title, then its grid of slots as
++    /// the game draws a chest's, answering the y its top edge is at. Any container fits: the grid
++    /// is the container's own, and only the slots it holds are filled.
++    fn draw_sandbox_panel(
++        &self,
++        draw: &mut HudBatch,
++        x: f32,
++        bottom: f32,
++        panel: &mod_api::hud_lines::Panel,
++    ) -> f32 {
++        let columns = panel.columns.clamp(1, 16);
++        let rows = panel.rows.clamp(1, 16);
++        let width = 8.0 + columns as f32 * 18.0;
++        let height = 20.0 + rows as f32 * 18.0;
++        let top = (bottom - height).max(0.0);
++
++        // The box, then every cell of the grid: the game's own greys, so it reads as a container.
++        self.native_fill(draw, [x, top, width, height], 0xE010_1010);
++        self.native_text(draw, &panel.title, [x + 4.0, top + 5.0], 0xFFFF_FFFF, true);
++        let cell = |column: usize, row: usize| {
++            [x + 4.0 + column as f32 * 18.0, top + 18.0 + row as f32 * 18.0]
++        };
++        for row in 0..rows {
++            for column in 0..columns {
++                let [slot_x, slot_y] = cell(column, row);
++                self.native_fill(draw, [slot_x, slot_y, 18.0, 18.0], 0xFF37_3737);
++                self.native_fill(draw, [slot_x + 1.0, slot_y + 1.0, 16.0, 16.0], 0xFF1E_1E1E);
++            }
++        }
++        for slot in &panel.slots {
++            if slot.column >= columns || slot.row >= rows {
++                continue;
++            }
++            let [slot_x, slot_y] = cell(slot.column, slot.row);
++            // A locked slot (a crafter's) is crossed out where its item would be, so what a
++            // blueprint locked reads as locked, not as empty.
++            if slot.locked {
++                self.native_fill(draw, [slot_x + 2.0, slot_y + 7.0, 14.0, 2.0], 0xFFC0_3030);
++                self.native_fill(draw, [slot_x + 7.0, slot_y + 2.0, 2.0, 14.0], 0xFFC0_3030);
++                continue;
++            }
++            let Some(item) = slot.item.as_deref() else {
++                continue;
++            };
++            if slot.count == 0
++                || !self.native_item(draw, item, [slot_x + 1.0, slot_y + 1.0], 16.0)
++            {
++                continue;
++            }
++            if slot.count > 1 {
++                let count = slot.count.min(9999).to_string();
++                let width_of = self.native_text_width(draw, &count);
++                self.native_text(
++                    draw,
++                    &count,
++                    [slot_x + 17.0 - width_of, slot_y + 9.0],
++                    0xFFFF_FFFF,
++                    true,
++                );
++            }
+         }
++        top
+     }
+ }
+diff --git a/crates/horizon-mod-vocab/src/hud_lines.rs b/crates/horizon-mod-vocab/src/hud_lines.rs
+index 4f3ceab..7278049 100644
+--- a/crates/horizon-mod-vocab/src/hud_lines.rs
++++ b/crates/horizon-mod-vocab/src/hud_lines.rs
+@@ -96,3 +96,97 @@ fn one_line(text: &str) -> String {
+     }
+     first.chars().take(96).collect()
+ }
++
++/// One slot of a container a mod asks the HUD to show: where it sits in the container's own grid,
++/// what it holds, and whether it is locked shut. The grid is the container's, not one shape: a
++/// chest's 9 by 3, a hopper's 5 by 1, a furnace's 3 by 3 with its input, its fuel and its output
++/// where they are, a crafter's 3 by 3 with some slots locked, a mod's own 12 by 8.
++pub struct Slot {
++    /// Which column it is in, from 0.
++    pub column: usize,
++    /// Which row it is in, from 0.
++    pub row: usize,
++    /// `minecraft:diamond`, or a content mod's `mymod:gem`; None for a slot the container holds
++    /// but keeps empty, and for a locked one.
++    pub item: Option<String>,
++    /// How many of it the slot holds; 0 when it holds nothing.
++    pub count: u32,
++    /// A slot the container will not accept into (a crafter's locked slot): drawn crossed out.
++    pub locked: bool,
++}
++
++/// A container's contents, shown at the screen's bottom-left corner as the game's slots: what a
++/// mod that reads a chest out of a blueprint has to show (`mod_panel`).
++pub struct Panel {
++    /// Which mod asked, so it can only replace or take back its own.
++    pub owner: String,
++    /// The container's name, drawn above its slots.
++    pub title: String,
++    /// How many slots across: 9 for a chest, 5 for a hopper, 3 for a furnace.
++    pub columns: usize,
++    /// How many rows: 3 for a chest, 1 for a hopper.
++    pub rows: usize,
++    /// The filled slots; every other cell of the grid is drawn empty.
++    pub slots: Vec<Slot>,
++    /// When it stops being drawn.
++    pub until: Instant,
++}
++
++static PANEL: OnceLock<Mutex<Option<Panel>>> = OnceLock::new();
++
++fn panel_cell() -> &'static Mutex<Option<Panel>> {
++    PANEL.get_or_init(|| Mutex::new(None))
++}
++
++/// Shows `panel` at the bottom-left corner for `ttl`, replacing the one there: one mod at a time,
++/// as a player reads one container at a time.
++pub fn show_panel(mut panel: Panel, ttl: Duration) -> bool {
++    let Ok(mut cell) = panel_cell().lock() else {
++        return false;
++    };
++    panel.until = Instant::now() + ttl;
++    *cell = Some(panel);
++    true
++}
++
++/// Takes the panel back if it is `owner`'s.
++pub fn clear_panel(owner: &str) -> bool {
++    let Ok(mut cell) = panel_cell().lock() else {
++        return false;
++    };
++    match cell.as_ref() {
++        Some(panel) if panel.owner == owner => {
++            *cell = None;
++            true
++        }
++        _ => false,
++    }
++}
++
++/// The panel to draw now, if one is shown and has not run out.
++pub fn panel_now() -> Option<Panel> {
++    let Ok(mut cell) = panel_cell().lock() else {
++        return None;
++    };
++    if cell.as_ref().is_some_and(|panel| panel.until <= Instant::now()) {
++        *cell = None;
++    }
++    cell.as_ref().map(|panel| Panel {
++        owner: panel.owner.clone(),
++        title: panel.title.clone(),
++        columns: panel.columns,
++        rows: panel.rows,
++        slots: panel
++            .slots
++            .iter()
++            .map(|slot| Slot {
++                column: slot.column,
++                row: slot.row,
++                item: slot.item.clone(),
++                count: slot.count,
++                locked: slot.locked,
++            })
++            .collect(),
++        until: panel.until,
++    })
++}
+diff --git a/crates/horizon-mod-wasm/src/mod_hud.rs b/crates/horizon-mod-wasm/src/mod_hud.rs
+index 61b0818..1c6033d 100644
+--- a/crates/horizon-mod-wasm/src/mod_hud.rs
++++ b/crates/horizon-mod-wasm/src/mod_hud.rs
+@@ -27,10 +27,14 @@ pub const OP_HUD_TEXT: u32 = 0xFFFF_FF16;
+ pub const OP_HUD_REMOVE: u32 = 0xFFFF_FF17;
+ /// Takes back every line this mod left.
+ pub const OP_HUD_CLEAR: u32 = 0xFFFF_FF18;
++/// Shows a container's contents at the bottom-left corner.
++pub const OP_PANEL_SHOW: u32 = 0xFFFF_FF19;
++/// Takes the container down.
++pub const OP_PANEL_CLEAR: u32 = 0xFFFF_FF1A;
+ 
+ /// The first and last id this module answers.
+ const FIRST: u32 = OP_HUD_TEXT;
+-const LAST: u32 = OP_HUD_CLEAR;
++const LAST: u32 = OP_PANEL_CLEAR;
+ 
+ /// The longest line the HUD takes, in bytes of UTF-8: far more than the corner shows.
+ const MAX_TEXT: usize = 4096;
+@@ -48,6 +52,8 @@ pub fn serve(id: u32, module: &str, input: &[u8], reply: &mut Writer) {
+         OP_HUD_TEXT => text(module, input),
+         OP_HUD_REMOVE => remove(module, input),
+         OP_HUD_CLEAR => clear(module),
++        OP_PANEL_SHOW => panel(module, input),
++        OP_PANEL_CLEAR => clear_panel(module),
+         _ => (1, Vec::new(), "no such HUD call".to_owned()),
+     };
+     reply.put(&status);
+@@ -88,6 +94,101 @@ fn text(module: &str, input: &[u8]) -> (u8, Vec<u8>, String) {
+     (0, id.to_le_bytes().to_vec(), String::new())
+ }
+ 
++fn clear_panel(module: &str) -> (u8, Vec<u8>, String) {
++    if hud_lines::clear_panel(module) {
++        (0, Vec::new(), String::new())
++    } else {
++        refused("this mod shows no container")
++    }
++}
++
++fn panel(module: &str, input: &[u8]) -> (u8, Vec<u8>, String) {
++    let mut rest = input;
++    let Some(title_len) = take_u32(&mut rest) else {
++        return refused("a container names no title");
++    };
++    let title_len = title_len as usize;
++    if rest.len() < title_len + 12 {
++        return refused("a container is cut short");
++    }
++    let Ok(title) = std::str::from_utf8(&rest[..title_len]) else {
++        return refused("a container's title is not UTF-8");
++    };
++    rest = &rest[title_len..];
++    let (Some(columns), Some(rows), Some(ttl), Some(count)) = (
++        take_u32(&mut rest),
++        take_u32(&mut rest),
++        take_u32(&mut rest),
++        take_u32(&mut rest),
++    ) else {
++        return refused("a container is cut short");
++    };
++    // Any container a blueprint can hold: a chest, a hopper, a furnace's three, a mod's own
++    // wide one. The grid is bounded so a mistyped size cannot fill the screen.
++    if !(1..=16).contains(&columns) || !(1..=16).contains(&rows) || count > 256 {
++        return refused("a container is larger than the HUD shows");
++    }
++    let mut slots = Vec::with_capacity(count as usize);
++    for _ in 0..count {
++        let (Some(column), Some(row), Some(flags)) =
++            (take_u8(&mut rest), take_u8(&mut rest), take_u8(&mut rest))
++        else {
++            return refused("a slot names no place");
++        };
++        if column as u32 >= columns || row as u32 >= rows {
++            return refused("a slot sits outside its container");
++        }
++        let locked = flags & 0b10 != 0;
++        let mut item = None;
++        let mut slot_count = 0;
++        if flags & 0b01 != 0 {
++            let Some(name_len) = take_u32(&mut rest) else {
++                return refused("a slot names no item");
++            };
++            let name_len = name_len as usize;
++            if name_len > 256 || rest.len() < name_len + 4 {
++                return refused("a slot is cut short");
++            }
++            let Ok(name) = std::str::from_utf8(&rest[..name_len]) else {
++                return refused("a slot's item is not UTF-8");
++            };
++            rest = &rest[name_len..];
++            let Some(held) = take_u32(&mut rest) else {
++                return refused("a slot names no count");
++            };
++            item = Some(name.to_owned());
++            slot_count = held;
++        }
++        slots.push(hud_lines::Slot {
++            column: column as usize,
++            row: row as usize,
++            item,
++            count: slot_count,
++            locked,
++        });
++    }
++    if !rest.is_empty() {
++        return refused("a container carries more than it should");
++    }
++    let ttl = u64::from(ttl).min(MAX_TTL_MS);
++    if ttl == 0 {
++        return refused("a container must stay for more than no time");
++    }
++    let panel = hud_lines::Panel {
++        owner: module.to_owned(),
++        title: title.to_owned(),
++        columns: columns as usize,
++        rows: rows as usize,
++        slots,
++        until: std::time::Instant::now(),
++    };
++    if hud_lines::show_panel(panel, Duration::from_millis(ttl)) {
++        (0, Vec::new(), String::new())
++    } else {
++        refused("the HUD took no container")
++    }
++}
++
+ fn remove(module: &str, input: &[u8]) -> (u8, Vec<u8>, String) {
+     if input.len() != 8 {
+         return refused("a removed HUD line names one id");
+@@ -106,6 +207,12 @@ fn clear(module: &str) -> (u8, Vec<u8>, String) {
+     (0, Vec::new(), String::new())
+ }
+ 
++fn take_u8(input: &mut &[u8]) -> Option<u8> {
++    let (head, tail) = input.split_first()?;
++    *input = tail;
++    Some(*head)
++}
++
+ fn take_u32(input: &mut &[u8]) -> Option<u32> {
+     let (head, tail) = input.split_first_chunk::<4>()?;
+     *input = tail;
