@@ -1,0 +1,177 @@
+diff --git a/crates/horizon-mod-host/Cargo.toml b/crates/horizon-mod-host/Cargo.toml
+index 51c0c53..dda3d04 100644
+--- a/crates/horizon-mod-host/Cargo.toml
++++ b/crates/horizon-mod-host/Cargo.toml
+@@ -16,6 +16,7 @@ horizon-client = { path = "../horizon-client", default-features = false }
+ 
+ horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }
+ mod-api = { package = "horizon-mod-api", path = "../horizon-mod-api" }
++horizon-mod-wasm = { path = "../horizon-mod-wasm" }
+ 
+ log = "0.4"
+ libloading = "0.8"
+diff --git a/crates/horizon-mod-host/src/loading.rs b/crates/horizon-mod-host/src/loading.rs
+index af66a91..51b38ee 100644
+--- a/crates/horizon-mod-host/src/loading.rs
++++ b/crates/horizon-mod-host/src/loading.rs
+@@ -1,9 +1,7 @@
+-//! Installed native code loading. Starling runs no WebAssembly mods (2026-11-20, as Sunrise): a
+-//! package with wasm code is left out, and the Mods page says why (`code_runtime`).
++//! Installed code loading: native code and, in the hmod build, the WebAssembly mods the sandbox
++//! runs (`horizon-mod-wasm`). The sandbox's refusals are its own, and the Mods page says why
++//! (`code_runtime`).
+ use mod_api::__private::game::Fields;
+-/// The packages left out because their code is WebAssembly, by id (`load_code`).
+-static WASM_REFUSED: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+-    std::sync::OnceLock::new();
+ /// Load installed native code, register its dependency-ordered entries,
+ /// and start the engine. Keep the validated startup lease alive for the whole run.
+ pub fn main_with(
+@@ -101,18 +99,8 @@ pub fn load_code(
+         &launch.context.dev_mods,
+     )
+     .collect();
+-    // A package whose code is WebAssembly loads neither its code nor its content: its content
+-    // leans on that code (its recipe types, its block entities).
+-    let wasm: std::collections::BTreeSet<String> = content
+-        .iter()
+-        .map(|source| &source.package.manifest)
+-        .filter(|manifest| manifest.wasm.is_some() && manifest.native.is_none())
+-        .map(|manifest| manifest.id.clone())
+-        .collect();
+-    for id in &wasm {
+-        log::warn!("Horizon: {id} is a WebAssembly mod, which Starling no longer runs; left out");
+-    }
+-    let _ = WASM_REFUSED.set(wasm);
++    // A package whose code is WebAssembly keeps its content: the sandbox below loads the code, and
++    // the content it declares (recipes, block entities, its own assets) goes with it.
+     let manifests: Vec<_> = code_manifests
+         .iter()
+         .copied()
+@@ -122,8 +110,7 @@ pub fn load_code(
+                 .filter(|source| {
+                     let manifest = &source.package.manifest;
+                     let code = manifest.native.is_some() || manifest.wasm.is_some();
+-                    (!code || !code_ids.contains(manifest.id.as_str()))
+-                        && !wasm_refused(&manifest.id)
++                    !code || !code_ids.contains(manifest.id.as_str())
+                 })
+                 .map(|source| &source.package.manifest),
+         )
+@@ -150,29 +137,55 @@ pub fn load_code(
+     for warning in &order.warnings {
+         log::warn!("Horizon: {warning}");
+     }
+-    // What every level.dat this game saves records (`fml.LoadingModList`).
+-    horizon_client::save::level_mods::set_loaded(Some(
+-        order
+-            .order
++    // The sandbox (`horizon-mod-wasm`): the same selection, read a second time for the packages
++    // whose code is WebAssembly. `load_installed` answers them in the order their dependencies
++    // need, links each group against the std the APK carries, and keeps the refusals for the Mods
++    // page. Whatever it refuses is left out of the dispatch list, as a native refusal would be.
++    let player_dir: std::path::PathBuf = launch
++        .rest
++        .iter()
++        .find_map(|arg| match arg {
++            horizon_mod_package::selection::Argument::Value(name, value) if name == "--player-dir" => {
++                Some(std::path::PathBuf::from(value))
++            }
++            _ => None,
++        })
++        .unwrap_or_else(|| launch.context.home.clone());
++    let wasm = horizon_mod_wasm::load_installed(launch, &player_dir);
++    // What every level.dat this game saves records (`fml.LoadingModList`): the native code, then
++    // the sandbox's mods.
++    let mut records: Vec<_> = order
++        .order
++        .iter()
++        .filter(|&&i| code_ids.contains(manifests[i].id.as_str()))
++        .map(|&i| horizon_client::save::level_mods::ModRecord {
++            id: manifests[i].id.clone(),
++            version: manifests[i].version.clone(),
++        })
++        .collect();
++    records.extend(
++        wasm.manifests
+             .iter()
+-            .filter(|&&i| code_ids.contains(manifests[i].id.as_str()))
+-            .map(|&i| horizon_client::save::level_mods::ModRecord {
+-                id: manifests[i].id.clone(),
+-                version: manifests[i].version.clone(),
+-            })
+-            .collect(),
+-    ));
++            .map(|manifest| horizon_client::save::level_mods::ModRecord {
++                id: manifest.id.clone(),
++                version: manifest.version.clone(),
++            }),
++    );
++    horizon_client::save::level_mods::set_loaded(Some(records));
+     let mut entries: std::collections::BTreeMap<_, _> = mods
+         .into_iter()
+         .map(|entry| (entry.fields().id, entry))
+         .collect();
+-    let mods: Vec<_> = order
++    let mut mods: Vec<_> = order
+         .order
+         .into_iter()
+         .filter(|&i| code_ids.contains(manifests[i].id.as_str()))
+         .map(|i| entries.remove(manifests[i].id.as_str()).unwrap())
+         .collect();
+     let ids: Vec<_> = mods.iter().map(|entry| entry.fields().id).collect();
++    // The sandbox's entries join the same dispatch list, after the native ones: one install,
++    // one dependency order per side.
++    mods.extend(wasm.mods);
+     mod_api::__private::install(mods.into());
+     for &id in &ids {
+         for slot in slots.iter().filter(|slot| slot.id() == id) {
+@@ -186,25 +199,12 @@ pub fn load_code(
+     (ids, ())
+ }
+ 
+-/// The code runtime's services for `entry::start`: no WebAssembly runtime to start, and the Mods
+-/// page's reason for a package `load_code` left out for its wasm code.
++/// The code runtime's services for `entry::start`: the sandbox's startup (constructors, subscription
++/// queries, point listeners) once the inventory is complete, and the refusals the Mods page shows.
+ pub fn code_runtime() -> horizon_client::entry::CodeRuntime {
+     horizon_client::entry::CodeRuntime {
+-        initialize: |_| {},
+-        refusal: |id| {
+-            wasm_refused(id).then(|| {
+-                horizon_client::text::Text::translate_with_fallback(
+-                    "starling.mods.wasm_removed",
+-                    "WebAssembly mods no longer run in Starling: this one needs a native or content-only version.",
+-                    &[],
+-                )
+-                .plain()
+-            })
+-        },
+-        startup_refused: wasm_refused,
++        initialize: horizon_mod_wasm::initialize,
++        refusal: |id| horizon_mod_wasm::refusal(id).map(|reason| reason.to_string()),
++        startup_refused: |id| horizon_mod_wasm::refusal(id).is_some(),
+     }
+ }
+-
+-fn wasm_refused(id: &str) -> bool {
+-    WASM_REFUSED.get().is_some_and(|ids| ids.contains(id))
+-}
+diff --git a/crates/horizon-mod-wasm/src/link.rs b/crates/horizon-mod-wasm/src/link.rs
+index 24769cb..d3997af 100644
+--- a/crates/horizon-mod-wasm/src/link.rs
++++ b/crates/horizon-mod-wasm/src/link.rs
+@@ -391,9 +391,10 @@ impl<T: 'static> Group<T> {
+                                             continue;
+                                         };
+                                         let ty = func.ty(&store);
+-                                        if ty.params().eq(want.params())
+-                                            && ty.results().eq(want.results())
+-                                        {
++                                        // wasmtime 50's `ValType` is engine-bound and no longer
++                                        // comparable with `==`; the printed signature is the
++                                        // comparison, as the name-based fallback already is.
++                                        if format!("{ty:?}") == format!("{want:?}") {
+                                             same = Some(candidate.clone());
+                                             break;
+                                         }
