@@ -71,9 +71,14 @@ jobs:
           # Its own game folder (/sdcard/StarlingHmod): installed beside the release, it must
           # not write the release's saves, options and mods.
           git apply --verbose -p1 ../0006-hmod-game-folder.patch
+          # The ABI layer: a mod built against another build of the same std links to ours by
+          # folding the crate disambiguators out of the symbol name, signature checked.
+          git apply --verbose -p1 ../0007-abi-symbol-folding.patch
           # What this build must be, checked, not assumed.
           grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
           grep -q 'id.endsWith(".hmod") ? "StarlingHmod"' packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+          grep -q 'fn folded(symbol: &str)' crates/horizon-mod-wasm/src/link.rs
+          grep -q 'same.ok_or_else(unresolved)' crates/horizon-mod-wasm/src/link.rs
           grep -q 'pub fn put_wasm_std' crates/horizon-client/src/preparer.rs
           grep -q 'crate::preparer::put_wasm_std();' crates/horizon-client/src/android.rs
           grep -q 'horizon-wasm-std.wasm' packaging/android/build_apk.py
