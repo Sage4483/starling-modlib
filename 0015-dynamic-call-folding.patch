@@ -39,3 +39,12 @@
                                  if !matches!(own_exports.get(symbol), Some(ExternType::Func(_))) {
                                      return Err(unresolved());
                                  }
+@@ -370,7 +394,7 @@
+                                     let slot = table_slot as u32;
+                                     table_slot += 1;
+                                     table
+-                                        .set(&mut store, u64::from(slot), (*func).into())
++                                        .set(&mut store, u64::from(slot), func.into())
+                                         .map_err(|e| load(e, member.name))?;
+                                     func_slots.insert(symbol.to_owned(), slot);
+                                     slot
