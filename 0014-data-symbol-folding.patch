@@ -1,0 +1,45 @@
+diff --git a/crates/horizon-mod-wasm/src/link.rs b/crates/horizon-mod-wasm/src/link.rs
+--- a/crates/horizon-mod-wasm/src/link.rs
++++ b/crates/horizon-mod-wasm/src/link.rs
+@@ -286,10 +286,28 @@
+                             )
+                         }
+                         ("GOT.mem", symbol, _) => {
+-                            let Some((owner, Extern::Global(global))) = symbols
+-                                .get(symbol)
+-                                .filter(|_| !layout.private_exports.contains(symbol))
+-                            else {
++                            // The same datum, out of another build of the same std: the crate
++                            // disambiguators in the name are the build's, not the datum's, so a
++                            // name folding to one this group already holds is that datum.
++                            let found = match symbols.get(symbol) {
++                                Some((owner, exported))
++                                    if !layout.private_exports.contains(symbol) =>
++                                {
++                                    Some((*owner, exported.clone()))
++                                }
++                                _ => folded(symbol).and_then(|key| {
++                                    symbols
++                                        .iter()
++                                        .filter(|(name, _)| {
++                                            !layout.private_exports.contains(*name)
++                                        })
++                                        .find(|(name, _)| {
++                                            folded(name).as_deref() == Some(key.as_str())
++                                        })
++                                        .map(|(_, (owner, exported))| (*owner, exported.clone()))
++                                }),
++                            };
++                            let Some((owner, Extern::Global(global))) = found else {
+                                 if !matches!(own_exports.get(symbol), Some(ExternType::Global(_))) {
+                                     return Err(unresolved());
+                                 }
+@@ -306,7 +324,7 @@
+                             let Val::I32(offset) = global.get(&mut store) else {
+                                 return Err(unresolved());
+                             };
+-                            let address = parsed[*owner].memory_base as i64 + i64::from(offset);
++                            let address = parsed[owner].memory_base as i64 + i64::from(offset);
+                             Extern::Global(
+                                 Global::new(
+                                     &mut store,
