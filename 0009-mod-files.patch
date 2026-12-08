@@ -86,10 +86,10 @@ index e8cf76b..c271541 100644
  #[cfg(test)]
 diff --git a/crates/horizon-mod-wasm/src/mod_files.rs b/crates/horizon-mod-wasm/src/mod_files.rs
 new file mode 100644
-index 0000000..dc95594
+index 0000000..513fd77
 --- /dev/null
 +++ b/crates/horizon-mod-wasm/src/mod_files.rs
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,395 @@
 +//! Files a wasm mod asks the game to read and write.
 +//!
 +//! A mod's files live in its own tree under `<game folder>/horizon-data/<mod id>/` and nowhere
@@ -111,6 +111,8 @@ index 0000000..dc95594
 +//! | `OP_DELETE` | path | nothing | message |
 +//! | `OP_MKDIR` | path | nothing | message |
 +//! | `OP_SIZE` | path | size | message |
++
++use std::path::PathBuf;
 +
 +use mod_api::wire::Writer;
 +
