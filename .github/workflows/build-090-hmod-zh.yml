@@ -83,6 +83,14 @@ jobs:
           git apply --verbose -p1 ../0006-hmod-game-folder.patch
           git apply --verbose -p1 ../0007-abi-symbol-folding.patch
           git apply --verbose -p1 ../0008-sandbox-on-zh-base.patch
+          # (0009) the file calls a wasm mod makes in its own folder, and the schematic's folder
+          # pinned to `projections/`; (0010) text a wasm mod leaves for the HUD's bottom-left
+          # corner, drawn by a layer of the game's own.
+          git apply --verbose -p1 ../0009-mod-files.patch
+          git apply --verbose -p1 ../0010-hud-lines.patch
+          # (0011) the corner panel: a container's slots, read out of a blueprint, drawn as the
+          # game draws a chest's.
+          git apply --verbose -p1 ../0011-container-preview.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
           sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
@@ -112,6 +120,17 @@ jobs:
           grep -q 'crate::preparer::put_java_runtime();' crates/horizon-client/src/android.rs
           grep -q 'bmclapi2.bangbang93.com' crates/starling-account/src/files.rs
           grep -q 'fn archive_is' crates/starling-account/src/java.rs
+          test -f crates/horizon-mod-wasm/src/mod_files.rs
+          grep -q 'pub fn is_mine' crates/horizon-mod-wasm/src/mod_files.rs
+          grep -q 'crate::mod_files::is_mine(id)' crates/horizon-mod-wasm/src/runtime.rs
+          grep -q 'set_mod_root("schematic", "projections")' crates/horizon-client/src/android.rs
+          test -f crates/horizon-mod-wasm/src/mod_hud.rs
+          grep -q 'horizon:sandbox_hud' crates/horizon-client/src/gui_layers.rs
+          grep -q 'crate::mod_hud::is_mine(id)' crates/horizon-mod-wasm/src/runtime.rs
+          grep -q 'fn draw_sandbox_hud' crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
+          grep -q 'fn draw_sandbox_panel' crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
+          grep -q 'pub fn show_panel' crates/horizon-mod-vocab/src/hud_lines.rs
+          grep -q 'OP_PANEL_SHOW' crates/horizon-mod-wasm/src/mod_hud.rs
           ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
           test -f crates/horizon-client/src/hanhua_zh.json
           test -f crates/horizon-client/assets/horizon/lang/zh_cn.json
