@@ -1,0 +1,268 @@
+name: build-090-hmod-zh
+
+
+# The stock v0.9.0 game, Chinese-localised, with the wasm mod channel open again, under the
+# sandbox line's own package name and certificate.
+#
+# Two things this build must be, and both are checked below rather than assumed:
+#
+#   1. It is the *translation* line and nothing else. The base is v0.9.0 from codeload plus
+#      `kit.zip` from the translation repo (汉化改动.patch and the three CJK faces), applied
+#      exactly as that repo's own CI applies them. That repo is only read, never written: the
+#      zip is downloaded, unpacked in /tmp, and the working copy there is thrown away. It stays
+#      the reusable translation line when the official release moves on.
+#   2. It carries no mod and no networking page. The all-mods line these hmod builds used to be
+#      cut from brought `enderlink*` and three bundled mods along; this base has none of it, and
+#      the checks below fail the build if any of it reappears.
+#
+# Same package name and same signing certificate as the sandbox build already installed on the
+# phone, with the version code raised: installing this one replaces that build in place instead
+# of being refused as a different app or a downgrade.
+
+on: [push, workflow_dispatch]
+
+env:
+  # The translation line: read-only, at its main branch. A newer kit.zip there is picked up by
+  # the next build; the checks below fail loudly if it no longer fits this base.
+  ZH_KIT: https://raw.githubusercontent.com/Sage4483/starling-/main/kit.zip
+  # The certificate the sandbox line is signed with. An APK signed by any other cannot replace
+  # the installed sandbox build, so the build fails rather than hand over one that will not install.
+  HMOD_CERT_SHA256: 105613210cde8d522bcf15c1a825d600dd97a864a7602a8620f7071b5509ba48
+
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: swap
+        run: |
+          set -e
+          where=/mnt
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; fi
+          sudo fallocate -l 10G "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      - name: prepare (stock v0.9.0 + the translation, copied in)
+        run: |
+          set -ex
+          # The translation, from its own repo: patched in from a copy in /tmp, never from a
+          # working tree of it. Its keystore is in there too and is deliberately not used.
+          curl -sSL --retry 3 -o /tmp/kit.zip "$ZH_KIT"
+          test -s /tmp/kit.zip || (echo "the translation repo's kit.zip did not download"; exit 1)
+          rm -rf /tmp/kit && mkdir -p /tmp/kit
+          unzip -q -o /tmp/kit.zip -d /tmp/kit
+          test -f /tmp/kit/汉化改动.patch || (echo "kit.zip has no 汉化改动.patch"; exit 1)
+          for f in CJK-Regular.ttf CJK-Medium.ttf CJK-Bold.ttf; do
+            test -f "/tmp/kit/$f" || (echo "kit.zip has no $f"; exit 1)
+          done
+          ls -l /tmp/kit
+          curl -L -o /tmp/src.tar.gz "https://codeload.github.com/starling-client/starling/tar.gz/refs/tags/v0.9.0"
+          tar xzf /tmp/src.tar.gz
+          mv starling-0.9.0 starling
+          cd starling
+          git init -q .
+          git config user.email build@local
+          git config user.name build
+          git apply --verbose -p1 /tmp/kit/汉化改动.patch
+          cp /tmp/kit/CJK-Regular.ttf /tmp/kit/CJK-Medium.ttf /tmp/kit/CJK-Bold.ttf \
+            crates/horizon-theme/fonts/
+          # Ours on top of it: the variant's package name and certificate, its own game folder,
+          # the ABI layer's symbol folding, and (0008) the open wasm channel with bundled Java
+          # and the Chinese mirror — re-cut against this base so it applies here, not against
+          # the all-mods tree it was first written on.
+          git apply --verbose -p1 ../0003-hmod-variant.patch
+          git apply --verbose -p1 ../0006-hmod-game-folder.patch
+          git apply --verbose -p1 ../0007-abi-symbol-folding.patch
+          git apply --verbose -p1 ../0008-sandbox-on-zh-base.patch
+          # Replaces the sandbox build already on the phone rather than being refused as a
+          # downgrade: the same version code would do, one more is unambiguous.
+          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
+          # The std the wasm mods are linked against, carried in the APK's assets: a `.hmod`
+          # copied into `horizon-mods/` needs nothing beside it.
+          mkdir -p packaging/android/wasm-std
+          cp ../horizon-wasm-std.wasm packaging/android/wasm-std/horizon-wasm-std.wasm
+          ls -l packaging/android/wasm-std/
+          # The Java runtime the first start would otherwise download (38 MB from GitHub): in the
+          # APK, so a phone in China unpacks it instead. Same bytes the pinned hash names.
+          mkdir -p packaging/android/jre
+          curl -sSL --retry 3 -o packaging/android/jre/jre25-android-arm64.tar.xz \
+            "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre25/jre25-android-arm64.tar.xz"
+          echo "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37  packaging/android/jre/jre25-android-arm64.tar.xz" | sha256sum -c -
+          ls -l packaging/android/jre/
+
+          # What this build must be, checked, not assumed.
+          grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
+          grep -q 'VERSION_CODE = 15' packaging/android/build_apk.py
+          grep -q 'id.endsWith(".hmod") ? "StarlingHmod"' packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+          grep -q 'fn folded(symbol: &str)' crates/horizon-mod-wasm/src/link.rs
+          grep -q 'same.ok_or_else(unresolved)' crates/horizon-mod-wasm/src/link.rs
+          grep -q 'pub fn put_wasm_std' crates/horizon-client/src/preparer.rs
+          grep -q 'crate::preparer::put_wasm_std();' crates/horizon-client/src/android.rs
+          grep -q 'horizon-wasm-std.wasm' packaging/android/build_apk.py
+          grep -q 'pub fn put_java_runtime' crates/horizon-client/src/preparer.rs
+          grep -q 'crate::preparer::put_java_runtime();' crates/horizon-client/src/android.rs
+          grep -q 'bmclapi2.bangbang93.com' crates/starling-account/src/files.rs
+          grep -q 'fn archive_is' crates/starling-account/src/java.rs
+          ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
+          test -f crates/horizon-client/src/hanhua_zh.json
+          test -f crates/horizon-client/assets/horizon/lang/zh_cn.json
+          test -f launcher/lang/zh.json
+          test -f crates/horizon-theme/fonts/CJK-Bold.ttf
+          # Nothing of the all-mods line, and no mod travelling inside the APK.
+          ! ls crates/horizon-client/src/enderlink*.rs
+          ! grep -rq 'enderlink' crates/horizon-client/src/ --include=*.rs
+          ! grep -rq 'bedrock_breaker\|shulker_peek' crates/horizon-client/src --include=*.rs
+          ! grep -rq 'Starling Control Hub' crates/ --include=*.rs
+          python3 - <<'PY'
+          import json
+          game = json.load(open('crates/horizon-client/assets/horizon/lang/zh_cn.json'))
+          ui = json.load(open('crates/horizon-client/src/hanhua_zh.json'))
+          launcher = json.load(open('launcher/lang/zh.json'))
+          print('game strings:', len(game), 'ui strings:', len(ui), 'launcher strings:', len(launcher))
+          assert len(game) > 1000 and len(ui) > 100, 'the translation did not land'
+          PY
+          sed -i 's/^codegen-units = 1$/codegen-units = 256/' Cargo.toml
+          git add -A
+          git commit -qm "kernel 0.9.0 + zh + wasm channel"
+          git rev-parse --short HEAD
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: rust
+        working-directory: starling
+        run: |
+          chmod +x tools/ci/rustup_install.sh
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: starling
+
+      - name: sdk
+        run: |
+          set -e
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
+
+      - name: the game and the mod API as dylibs
+        working-directory: starling
+        run: |
+          set -e
+          python3 tools/android_native_sdk.py prepare
+          cargo metadata --format-version 1 > /dev/null
+          git add -A
+          git -c user.name=build -c user.email=build@local commit -qm "android native sdk prepared"
+          git status --porcelain
+
+      - name: certificate
+        run: |
+          set -e
+          # The sandbox line's own certificate, the one every earlier sandbox build was signed
+          # with: same signer, same package, so this APK updates the installed one in place.
+          if [ -z "${{ secrets.HMOD_KEYSTORE_B64 }}" ]; then
+            echo "::error::HMOD_KEYSTORE_B64 is empty; a build signed with anything else cannot replace the installed sandbox build"
+            exit 1
+          fi
+          echo "${{ secrets.HMOD_KEYSTORE_B64 }}" | base64 -d > /tmp/hmod.keystore
+          echo "HORIZON_ANDROID_KEY_ALIAS=starling-hmod" >> $GITHUB_ENV
+          echo "HORIZON_ANDROID_STORE_PASSWORD=${{ secrets.HMOD_STORE_PASSWORD }}" >> $GITHUB_ENV
+          echo "HORIZON_ANDROID_KEY_PASSWORD=${{ secrets.HMOD_KEY_PASSWORD }}" >> $GITHUB_ENV
+          echo "HORIZON_ANDROID_KEYSTORE=/tmp/hmod.keystore" >> $GITHUB_ENV
+          keytool -list -keystore /tmp/hmod.keystore -storepass "${{ secrets.HMOD_STORE_PASSWORD }}" \
+            | grep -i "starling-hmod" || (echo "::error::the keystore has no starling-hmod alias"; exit 1)
+
+      - name: build
+        env:
+          PROFILE: fast
+        run: |
+          set -ex
+          java -version
+          rustc -V
+          cd starling
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile fast --hmod
+          ls -la target/android/
+          python3 - <<'PY'
+          import glob, zipfile
+          apks = sorted(glob.glob('target/android/*.apk'))
+          assert apks, 'no APK'
+          apk = apks[-1]
+          names = zipfile.ZipFile(apk).namelist()
+          print(apk)
+          want = ['assets/horizon-wasm-std.wasm',
+                  'assets/jre25-android-arm64.tar.xz',
+                  'AndroidManifest.xml']
+          missing = [w for w in want if w not in names]
+          if missing:
+              raise SystemExit(f'the APK is missing {missing}')
+          libs = [n for n in names if n.startswith('lib/arm64-v8a/')]
+          print(len(libs), 'libraries')
+          for n in libs:
+              print('  ', n, zipfile.ZipFile(apk).getinfo(n).file_size, 'bytes')
+          # The game is one Rust library, LIBRARY = "horizon_android": horizon-mod-host,
+          # -runtime and -core are crates linked into it, not .so of their own.
+          if 'lib/arm64-v8a/libhorizon_android.so' not in names:
+              raise SystemExit('missing lib/arm64-v8a/libhorizon_android.so')
+          game = zipfile.ZipFile(apk).getinfo('lib/arm64-v8a/libhorizon_android.so').file_size
+          if game < 60 << 20:
+              raise SystemExit(f'libhorizon_android.so is only {game} bytes, expected the whole game')
+          print('assets/horizon-wasm-std.wasm in the APK:', zipfile.ZipFile(apk).getinfo('assets/horizon-wasm-std.wasm').file_size, 'bytes')
+          # No mod travelling inside the APK: a `.hmod` is the player's to drop in.
+          packed = [n for n in names if n.endswith('.hmod') or n.endswith('.hnmod')]
+          if packed:
+              raise SystemExit(f'the APK carries mods: {packed}')
+          print('no mod packaged in the APK')
+          PY
+
+      - name: name it, and prove it can replace the installed one
+        run: |
+          set -e
+          mkdir -p /tmp/out
+          # Not `ls *.apk | tail -1`: build_apk.py leaves unsigned.apk, aligned.apk and
+          # base.apk beside the signed one, and `unsigned.apk` sorts last. Take the signed file.
+          apk=starling/target/android/starling-hmod-0.9.0-arm64-v8a.apk
+          test -f "$apk"
+          python3 - "$apk" <<'PYEOF'
+          import sys
+          data = open(sys.argv[1], 'rb').read()
+          signed = b'APK Sig Block 42' in data
+          manifest = b'META-INF/' in data
+          if not (signed or manifest):
+              sys.exit(f'{sys.argv[1]} carries no signature (no APK Signing Block, no META-INF)')
+          print(sys.argv[1], len(data), 'bytes, v2/v3 block:', signed, 'v1 META-INF:', manifest)
+          PYEOF
+          bt=$ANDROID_HOME/build-tools/35.0.0
+          "$bt/apksigner" verify --print-certs "$apk" | tee /tmp/certs.txt
+          # The installed sandbox build was signed by this certificate; a build signed by any
+          # other cannot replace it, so fail here rather than hand over one that will not install.
+          grep -qi "$HMOD_CERT_SHA256" /tmp/certs.txt \
+            || (echo "::error::the APK is not signed by the sandbox line's certificate"; cat /tmp/certs.txt; exit 1)
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package:" | tee /tmp/badging.txt
+          grep -q "package: name='io.github.juanluci.starling.hmod'" /tmp/badging.txt \
+            || (echo "::error::the package name is not the sandbox line's"; exit 1)
+          code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" /tmp/badging.txt)
+          echo "versionCode $code (the installed sandbox build is 14)"
+          test "${code:-0}" -ge 14 || (echo "::error::version code $code would be a downgrade"; exit 1)
+          cp "$apk" "/tmp/out/Starling-0.9.0-hmod-zh-arm64.apk"
+          ls -l /tmp/out
+          sha256sum /tmp/out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-hmod-090-zh
+          path: /tmp/out/*.apk
+          if-no-files-found: error
+          retention-days: 30
