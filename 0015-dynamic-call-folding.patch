@@ -1,0 +1,59 @@
+--- a/crates/horizon-mod-wasm/src/link.rs
++++ b/crates/horizon-mod-wasm/src/link.rs
+@@ -335,10 +335,34 @@
+                             )
+                         }
+                         ("GOT.func", symbol, _) => {
+-                            let Some((_, Extern::Func(func))) = symbols
+-                                .get(symbol)
+-                                .filter(|_| !layout.private_exports.contains(symbol))
+-                            else {
++                            // The same function, out of another build of the same std: the
++                            // crate disambiguators in the name are the build's, not the
++                            // function's, so a name folding to one this group already holds
++                            // is that function, and the table slot it takes is that one.
++                            let found: Option<wasmtime::Func> = match symbols.get(symbol) {
++                                Some((_, Extern::Func(func)))
++                                    if !layout.private_exports.contains(symbol) =>
++                                {
++                                    Some(*func)
++                                }
++                                _ => folded(symbol).and_then(|key| {
++                                    symbols
++                                        .iter()
++                                        .filter(|(name, _)| {
++                                            !layout.private_exports.contains(*name)
++                                        })
++                                        .find_map(|(name, (_, exported))| {
++                                            if folded(name).as_deref() != Some(key.as_str()) {
++                                                return None;
++                                            }
++                                            match exported {
++                                                Extern::Func(func) => Some(*func),
++                                                _ => None,
++                                            }
++                                        })
++                                }),
++                            };
++                            let Some(func) = found else {
+                                 if !matches!(own_exports.get(symbol), Some(ExternType::Func(_))) {
+                                     return Err(unresolved());
+                                 }
+@@ -370,7 +394,7 @@
+                                     let slot = table_slot as u32;
+                                     table_slot += 1;
+                                     table
+-                                        .set(&mut store, u64::from(slot), (*func).into())
++                                        .set(&mut store, u64::from(slot), func.into())
+                                         .map_err(|e| load(e, member.name))?;
+                                     func_slots.insert(symbol.to_owned(), slot);
+                                     slot
+@@ -443,7 +467,7 @@
+                             why: format!("self GOT.func {name} is not a function"),
+                         })?;
+                 table
+-                    .set(&mut store, u64::from(slot), (*func).into())
++                    .set(&mut store, u64::from(slot), func.into())
+                     .map_err(|e| load(e, member.name))?;
+             }
+             for (name, imported) in self_data {
