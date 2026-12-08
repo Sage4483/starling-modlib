@@ -1,0 +1,504 @@
+diff --git a/crates/horizon-client/src/android.rs b/crates/horizon-client/src/android.rs
+index 3a4d776..384e7c5 100644
+--- a/crates/horizon-client/src/android.rs
++++ b/crates/horizon-client/src/android.rs
+@@ -1662,6 +1662,12 @@ pub fn main(
+     if let Err(error) = platform() {
+         panic!("Horizon: {error}");
+     }
++    // Where a wasm mod's own files live (`horizon-data/<mod id>/`), before any mod loads:
++    // the game folder this start was given, never the app's private files.
++    mod_api::set_mod_data_root(folder.clone());
++    // The schematic's blueprints stay where they have always been, `<game folder>/projections/`,
++    // so the ones a player already has keep loading (the same `.hnproj` and `.litematic`).
++    mod_api::set_mod_root("schematic", "projections");
+     crate::preparer::put_java_runtime();
+     crate::preparer::put_wasm_std();
+     start(crate::entry::prepare());
+diff --git a/crates/horizon-mod-vocab/src/lib.rs b/crates/horizon-mod-vocab/src/lib.rs
+index b0ca54d..b4dc440 100644
+--- a/crates/horizon-mod-vocab/src/lib.rs
++++ b/crates/horizon-mod-vocab/src/lib.rs
+@@ -23,3 +23,52 @@ mod generated {
+ 
+ include!(concat!(env!("OUT_DIR"), "/mod_api_exports_root.rs"));
+ include!(concat!(env!("OUT_DIR"), "/wire_generated.rs"));
++
++/// Where a wasm mod's own files live: `<this>/horizon-data/<mod id>/`. The game sets it once,
++/// with the game folder it was given, before any mod loads; a mod's paths are resolved against
++/// it and never leave its own tree.
++static MOD_DATA_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
++
++/// Sets [`mod_data_root`]; the first call wins, so a mod cannot move it later.
++pub fn set_mod_data_root(root: std::path::PathBuf) {
++    let _ = MOD_DATA_ROOT.set(root);
++}
++
++/// The folder [`set_mod_data_root`] was given, if the game set it.
++pub fn mod_data_root() -> Option<&'static std::path::Path> {
++    MOD_DATA_ROOT.get().map(std::path::PathBuf::as_path)
++}
++
++/// The folders the game keeps a named mod's files in instead of `horizon-data/<mod id>/`, for a
++/// mod that had a folder of its own (the schematic's `projections/`, whose blueprints a player
++/// already has). Set by the game only: a mod cannot choose its own.
++static MOD_ROOTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
++    std::sync::OnceLock::new();
++
++/// Keeps `mod_id`'s files in `relative` under the game folder rather than in
++/// `horizon-data/<mod id>/`. Called before any mod loads; a later call for the same id is refused.
++pub fn set_mod_root(mod_id: &str, relative: &str) -> bool {
++    let roots = MOD_ROOTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
++    let mut roots = match roots.lock() {
++        Ok(roots) => roots,
++        Err(_) => return false,
++    };
++    if roots.contains_key(mod_id) {
++        return false;
++    }
++    roots.insert(mod_id.to_owned(), relative.to_owned());
++    true
++}
++
++/// `mod_id`'s folder under the game folder: the one [`set_mod_root`] gave it, else
++/// `horizon-data/<mod id>/`. None before [`set_mod_data_root`].
++pub fn mod_root(mod_id: &str) -> Option<std::path::PathBuf> {
++    let root = mod_data_root()?;
++    if let Some(roots) = MOD_ROOTS.get()
++        && let Ok(roots) = roots.lock()
++        && let Some(relative) = roots.get(mod_id)
++    {
++        return Some(root.join(relative));
++    }
++    Some(root.join("horizon-data").join(mod_id))
++}
+diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
+index e8cf76b..c271541 100644
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -11,6 +11,7 @@ pub mod copy_probe;
+ #[cfg(feature = "runtime-fixture")]
+ pub mod fixture;
+ pub mod link;
++mod mod_files;
+ mod module_cache;
+ pub use compile_child::compile_child;
+ #[cfg(test)]
+diff --git a/crates/horizon-mod-wasm/src/mod_files.rs b/crates/horizon-mod-wasm/src/mod_files.rs
+new file mode 100644
+index 0000000..dc95594
+--- /dev/null
++++ b/crates/horizon-mod-wasm/src/mod_files.rs
+@@ -0,0 +1,393 @@
++//! Files a wasm mod asks the game to read and write.
++//!
++//! A mod's files live in its own tree under `<game folder>/horizon-data/<mod id>/` and nowhere
++//! else: the path a mod sends is relative to that tree, `..` and absolute paths are refused, and
++//! the tree's root is the game folder this start was given. Two mods therefore never see each
++//! other's files, and neither can reach the saves, the options or the mods folder.
++//!
++//! The calls use ids of their own rather than the generated wire surface: the layout hash that
++//! tells a mod it was built for this game is unchanged, so a `.hmod` built against the published
++//! std keeps loading beside one that uses these calls.
++//!
++//! Every reply starts with a status byte, 0 accepted or 1 refused, then the payload:
++//!
++//! | id | input | payload on 0 | payload on 1 |
++//! |---|---|---|---|
++//! | `OP_READ` | path | the file's bytes | message |
++//! | `OP_WRITE` | path, then bytes | nothing | message |
++//! | `OP_LIST` | path (empty for the tree's root) | count, then each entry: name, kind, size | message |
++//! | `OP_DELETE` | path | nothing | message |
++//! | `OP_MKDIR` | path | nothing | message |
++//! | `OP_SIZE` | path | size | message |
++
++use mod_api::wire::Writer;
++
++/// The file's bytes.
++pub const OP_READ: u32 = 0xFFFF_FF10;
++/// Replace a file with the bytes that follow the path.
++pub const OP_WRITE: u32 = 0xFFFF_FF11;
++/// The entries of a folder.
++pub const OP_LIST: u32 = 0xFFFF_FF12;
++/// Remove a file.
++pub const OP_DELETE: u32 = 0xFFFF_FF13;
++/// Make a folder, and its parents.
++pub const OP_MKDIR: u32 = 0xFFFF_FF14;
++/// How large a file is.
++pub const OP_SIZE: u32 = 0xFFFF_FF15;
++
++/// The first and last id this module answers.
++const FIRST: u32 = OP_READ;
++const LAST: u32 = OP_SIZE;
++
++/// The largest file one call carries, so a mistyped length cannot ask for all of memory.
++const MAX_FILE: u64 = 64 << 20;
++/// The most entries one listing returns.
++const MAX_ENTRIES: usize = 4096;
++/// The longest relative path a call may name, and the longest one of its components.
++const MAX_PATH: usize = 1024;
++const MAX_COMPONENT: usize = 255;
++
++/// Whether `id` is one of this module's calls.
++pub fn is_mine(id: u32) -> bool {
++    (FIRST..=LAST).contains(&id)
++}
++
++/// Answers `id` for `module` from `input` into `reply`; `is_mine(id)` must hold.
++///
++/// # Safety
++///
++/// Called from the host import with the store's memory lent to the caller, as the other replies
++/// are: it must not call back into the guest.
++pub unsafe fn serve(id: u32, module: &str, input: &[u8], reply: &mut Writer) {
++    let answer = match id {
++        OP_READ => read(module, input),
++        OP_WRITE => write(module, input),
++        OP_LIST => list(module, input),
++        OP_DELETE => delete(module, input),
++        OP_MKDIR => mkdir(module, input),
++        OP_SIZE => size(module, input),
++        _ => refuse("no such file call"),
++    };
++    emit(answer, reply);
++}
++
++enum Answer {
++    /// The bytes to send back as the payload.
++    Bytes(Vec<u8>),
++    Entries(Vec<(String, bool, u64)>),
++    Size(u64),
++    Done,
++    /// Why it was refused, as the payload.
++    Refused(String),
++}
++
++fn refuse(message: impl Into<String>) -> Answer {
++    Answer::Refused(message.into())
++}
++
++fn read(module: &str, input: &[u8]) -> Answer {
++    let (path, rest) = match split_path(input) {
++        Ok(pair) => pair,
++        Err(message) => return refuse(message),
++    };
++    if !rest.is_empty() {
++        return refuse("a read names one path and nothing else");
++    }
++    let full = match resolve(module, &path) {
++        Ok(full) => full,
++        Err(message) => return refuse(message),
++    };
++    match std::fs::metadata(&full) {
++        Ok(meta) if meta.len() > MAX_FILE => {
++            return refuse(format!("{path} is larger than {MAX_FILE} bytes"))
++        }
++        _ => {}
++    }
++    match std::fs::read(&full) {
++        Ok(bytes) => Answer::Bytes(bytes),
++        Err(e) => refuse(format!("{path}: {e}")),
++    }
++}
++
++fn write(module: &str, input: &[u8]) -> Answer {
++    let (path, body) = match split_path(input) {
++        Ok(pair) => pair,
++        Err(message) => return refuse(message),
++    };
++    if body.len() as u64 > MAX_FILE {
++        return refuse(format!("{path} is larger than {MAX_FILE} bytes"));
++    }
++    let full = match resolve(module, &path) {
++        Ok(full) => full,
++        Err(message) => return refuse(message),
++    };
++    if let Some(parent) = full.parent()
++        && let Err(e) = std::fs::create_dir_all(parent)
++    {
++        return refuse(format!("{path}: {e}"));
++    }
++    // One write either leaves the old file or the new one, never half of either: the bytes go to
++    // `.part` beside it and the rename that follows is atomic on the same filesystem.
++    let part = full.with_extension("part");
++    if let Err(e) = std::fs::write(&part, body) {
++        let _ = std::fs::remove_file(&part);
++        return refuse(format!("{path}: {e}"));
++    }
++    match std::fs::rename(&part, &full) {
++        Ok(()) => Answer::Done,
++        Err(e) => {
++            let _ = std::fs::remove_file(&part);
++            refuse(format!("{path}: {e}"))
++        }
++    }
++}
++
++fn list(module: &str, input: &[u8]) -> Answer {
++    let (path, rest) = match split_path(input) {
++        Ok(pair) => pair,
++        Err(message) => return refuse(message),
++    };
++    if !rest.is_empty() {
++        return refuse("a listing names one path and nothing else");
++    }
++    let full = match resolve(module, &path) {
++        Ok(full) => full,
++        Err(message) => return refuse(message),
++    };
++    let entries = match std::fs::read_dir(&full) {
++        Ok(entries) => entries,
++        Err(e) => return refuse(format!("{}: {e}", if path.is_empty() { "." } else { &path })),
++    };
++    let mut out = Vec::new();
++    for entry in entries.flatten() {
++        if out.len() >= MAX_ENTRIES {
++            break;
++        }
++        let Ok(name) = entry.file_name().into_string() else {
++            continue;
++        };
++        // The half-written side of a write is not a file a mod asked for.
++        if name.ends_with(".part") {
++            continue;
++        }
++        let (is_dir, size) = match entry.metadata() {
++            Ok(meta) => (meta.is_dir(), meta.len()),
++            Err(_) => (false, 0),
++        };
++        out.push((name, is_dir, size));
++    }
++    out.sort_by(|a, b| a.0.cmp(&b.0));
++    Answer::Entries(out)
++}
++
++fn delete(module: &str, input: &[u8]) -> Answer {
++    let (path, rest) = match split_path(input) {
++        Ok(pair) => pair,
++        Err(message) => return refuse(message),
++    };
++    if !rest.is_empty() {
++        return refuse("a delete names one path and nothing else");
++    }
++    if path.is_empty() {
++        return refuse("a delete names a file, not the tree's root");
++    }
++    let full = match resolve(module, &path) {
++        Ok(full) => full,
++        Err(message) => return refuse(message),
++    };
++    let meta = match std::fs::metadata(&full) {
++        Ok(meta) => meta,
++        Err(e) => return refuse(format!("{path}: {e}")),
++    };
++    let removed = if meta.is_dir() {
++        std::fs::remove_dir(&full)
++    } else {
++        std::fs::remove_file(&full)
++    };
++    match removed {
++        Ok(()) => Answer::Done,
++        Err(e) => refuse(format!("{path}: {e}")),
++    }
++}
++
++fn mkdir(module: &str, input: &[u8]) -> Answer {
++    let (path, rest) = match split_path(input) {
++        Ok(pair) => pair,
++        Err(message) => return refuse(message),
++    };
++    if !rest.is_empty() {
++        return refuse("a mkdir names one path and nothing else");
++    }
++    let full = match resolve(module, &path) {
++        Ok(full) => full,
++        Err(message) => return refuse(message),
++    };
++    match std::fs::create_dir_all(&full) {
++        Ok(()) => Answer::Done,
++        Err(e) => refuse(format!("{}: {e}", if path.is_empty() { "." } else { &path })),
++    }
++}
++
++fn size(module: &str, input: &[u8]) -> Answer {
++    let (path, rest) = match split_path(input) {
++        Ok(pair) => pair,
++        Err(message) => return refuse(message),
++    };
++    if !rest.is_empty() {
++        return refuse("a size names one path and nothing else");
++    }
++    let full = match resolve(module, &path) {
++        Ok(full) => full,
++        Err(message) => return refuse(message),
++    };
++    match std::fs::metadata(&full) {
++        Ok(meta) => Answer::Size(meta.len()),
++        Err(e) => refuse(format!("{path}: {e}")),
++    }
++}
++
++/// A call's leading path (its length, then its bytes) and the bytes after it.
++fn split_path(input: &[u8]) -> Result<(String, &[u8]), String> {
++    let Some(head) = input.get(..4) else {
++        return Err("a file call starts with the path's length".to_owned());
++    };
++    let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
++    let body = &input[4..];
++    if len > body.len() {
++        return Err("the path's length is longer than the call".to_owned());
++    }
++    let (path, rest) = body.split_at(len);
++    let path = std::str::from_utf8(path).map_err(|_| "the path is not UTF-8".to_owned())?;
++    Ok((path.to_owned(), rest))
++}
++
++/// `path`, relative to `module`'s tree, as a full path — or why it is not inside that tree.
++fn resolve(module: &str, path: &str) -> Result<PathBuf, String> {
++    if module.is_empty() || module.len() > 64 {
++        return Err("the calling mod has no valid id".to_owned());
++    }
++    if !module
++        .bytes()
++        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
++    {
++        return Err("the calling mod's id is not a package name".to_owned());
++    }
++    if path.len() > MAX_PATH {
++        return Err(format!("the path is longer than {MAX_PATH} bytes"));
++    }
++    let root = mod_api::mod_root(module)
++        .ok_or_else(|| "the game folder is not known yet".to_owned())?;
++    if path.is_empty() {
++        return Ok(root);
++    }
++    if path.starts_with('/') || path.contains('\\') || path.contains('\0') {
++        return Err("a path is relative and uses '/'".to_owned());
++    }
++    let mut full = root;
++    for part in path.split('/') {
++        if part.is_empty() || part == "." {
++            continue;
++        }
++        if part == ".." {
++            return Err("a path stays inside the mod's own folder".to_owned());
++        }
++        if part.len() > MAX_COMPONENT {
++            return Err(format!("one part of the path is longer than {MAX_COMPONENT} bytes"));
++        }
++        full.push(part);
++    }
++    Ok(full)
++}
++
++/// Writes the answer: a status byte, the payload, and the refusal's message (empty when the
++/// call was accepted). One shape for every call, so a mod decodes every answer the same way.
++fn emit(answer: Answer, reply: &mut Writer) {
++    match answer {
++        Answer::Bytes(bytes) => {
++            reply.put(&0u8);
++            reply.put(&bytes);
++            reply.put_str("");
++        }
++        Answer::Entries(entries) => {
++            let mut payload = Writer::new();
++            payload.put_len(entries.len());
++            for (name, is_dir, size) in entries {
++                payload.put_str(&name);
++                payload.put(&u8::from(is_dir));
++                payload.put(&size);
++            }
++            reply.put(&0u8);
++            reply.put(&payload.bytes().to_vec());
++            reply.put_str("");
++        }
++        Answer::Size(size) => {
++            reply.put(&0u8);
++            reply.put(&size.to_le_bytes().to_vec());
++            reply.put_str("");
++        }
++        Answer::Done => {
++            reply.put(&0u8);
++            reply.put(&Vec::<u8>::new());
++            reply.put_str("");
++        }
++        Answer::Refused(message) => {
++            reply.put(&1u8);
++            reply.put(&Vec::<u8>::new());
++            reply.put_str(&message);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_path_never_leaves_its_tree() {
++        let _ = mod_api::set_mod_data_root(std::env::temp_dir().join("horizon-mod-files-test"));
++        assert!(resolve("schematic", "blueprints/a.litematic").is_ok());
++        assert!(resolve("schematic", "../other/b").is_err());
++        assert!(resolve("schematic", "a/../../b").is_err());
++        assert!(resolve("schematic", "/etc/passwd").is_err());
++        assert!(resolve("schematic", "a\\b").is_err());
++        assert!(resolve("Schematic", "a").is_err());
++        let full = resolve("schematic", "blueprints/中文.litematic").unwrap();
++        assert!(full.ends_with("horizon-data/schematic/blueprints/中文.litematic"));
++    }
++
++    #[test]
++    fn a_write_then_read_round_trips_and_never_half_writes() {
++        let root = std::env::temp_dir().join("horizon-mod-files-round-trip");
++        let _ = std::fs::remove_dir_all(&root);
++        let _ = mod_api::set_mod_data_root(root.clone());
++        let mut call = Vec::new();
++        let path = "blueprints/a.litematic";
++        call.extend_from_slice(&(path.len() as u32).to_le_bytes());
++        call.extend_from_slice(path.as_bytes());
++        call.extend_from_slice(b"hello");
++        let mut reply = Writer::new();
++        emit(write("schematic", &call), &mut reply);
++        assert_eq!(reply.bytes()[0], 0);
++        let stored = root.join("horizon-data/schematic").join(path);
++        assert_eq!(std::fs::read(&stored).unwrap(), b"hello");
++        assert!(!stored.with_extension("part").exists());
++    }
++
++    #[test]
++    fn the_tree_lists_what_was_written_and_forgets_the_half_written() {
++        let root = std::env::temp_dir().join("horizon-mod-files-list");
++        let _ = std::fs::remove_dir_all(&root);
++        let _ = mod_api::set_mod_data_root(root.clone());
++        let dir = root.join("horizon-data/schematic");
++        std::fs::create_dir_all(&dir).unwrap();
++        std::fs::write(dir.join("a.litematic"), b"x").unwrap();
++        std::fs::write(dir.join("b.litematic.part"), b"x").unwrap();
++        let call = 0u32.to_le_bytes().to_vec();
++        let mut reply = Writer::new();
++        emit(list("schematic", &call), &mut reply);
++        let bytes = reply.bytes();
++        assert_eq!(bytes[0], 0);
++        let count = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
++        assert_eq!(count, 1);
++    }
++}
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+index 9a8e2ff..4fe5a3b 100644
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -784,6 +784,14 @@ fn host(
+             .ok_or_else(|| wasmtime::Error::msg("no calling module"))?;
+         log::error!("wasm mod {module}: {message}");
+         Ok(())
++    } else if crate::mod_files::is_mine(id) {
++        // A mod's own files, under the game folder this start was given. Answered here rather
++        // than by the generated surface, so the wire layout every other mod was built for stays
++        // as it is.
++        let module = unsafe { (&*cx).module.as_ref().map(|module| module.id.clone()) }
++            .ok_or_else(|| wasmtime::Error::msg("no calling module"))?;
++        unsafe { crate::mod_files::serve(id, &module, &input, &mut reply) };
++        Ok(())
+     } else {
+         // SAFETY: Cx is boxed and stable; serve must release its frame borrows before
+         // invoking native code that can synchronously reenter the guest.
