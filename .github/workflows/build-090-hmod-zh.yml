@@ -91,6 +91,10 @@ jobs:
           # (0011) the corner panel: a container's slots, read out of a blueprint, drawn as the
           # game draws a chest's.
           git apply --verbose -p1 ../0011-container-preview.patch
+          # (0012) the sandbox actually runs: the wasm mods the host used to leave out are loaded
+          # into the one dispatch list beside the native entries, and the Mods page shows the
+          # sandbox's own refusals again.
+          git apply --verbose -p1 ../0012-wasm-runtime.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
           sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
@@ -131,6 +135,12 @@ jobs:
           grep -q 'fn draw_sandbox_panel' crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
           grep -q 'pub fn show_panel' crates/horizon-mod-vocab/src/hud_lines.rs
           grep -q 'OP_PANEL_SHOW' crates/horizon-mod-wasm/src/mod_hud.rs
+          # (0012) the sandbox is on the load path, not merely present.
+          grep -q 'horizon_mod_wasm::load_installed' crates/horizon-mod-host/src/loading.rs
+          grep -q 'mods.extend(wasm.mods);' crates/horizon-mod-host/src/loading.rs
+          grep -q 'initialize: horizon_mod_wasm::initialize' crates/horizon-mod-host/src/loading.rs
+          grep -q 'horizon-mod-wasm = { path = "../horizon-mod-wasm" }' crates/horizon-mod-host/Cargo.toml
+          ! grep -q 'which Starling no longer runs' crates/horizon-mod-host/src/loading.rs
           ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
           test -f crates/horizon-client/src/hanhua_zh.json
           test -f crates/horizon-client/assets/horizon/lang/zh_cn.json
