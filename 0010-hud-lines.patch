@@ -1,0 +1,334 @@
+diff --git a/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs b/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
+index e3fd69c..64b005b 100644
+--- a/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
++++ b/crates/horizon-client/src/game/native_hooks/gui_layer_draw.rs
+@@ -5,6 +5,32 @@ impl Game<'_> {
+     /// Draw one HUD layer a mod registered (`native_register_gui_layers`), between its
+     /// `native_gui_layer_pre` and `native_gui_layer_post`; not asked when a mod hid it.
+     pub(in crate::game) fn native_gui_layer_draw(&self, layer: &str, draw: &mut HudBatch) {
++        if layer == horizon_client::gui_layers::SANDBOX_HUD {
++            self.draw_sandbox_hud(draw);
++        }
+         self.fire_gui_layer_draw(layer, draw);
+     }
++
++    /// The lines wasm mods left (`mod_api::hud_lines`), at the screen's bottom-left corner: the
++    /// oldest lowest, each on its own line above the last. A wasm mod cannot draw, so this is
++    /// where what it says reaches the screen.
++    fn draw_sandbox_hud(&self, draw: &mut HudBatch) {
++        let lines = mod_api::hud_lines::drawable();
++        if lines.is_empty() {
++            return;
++        }
++        let [_, height] = self.native_size(draw);
++        let x = 6.0;
++        let line_height = 10.0;
++        let mut y = height - 6.0 - line_height;
++        // Drawn from the bottom up, so the first line a mod left is the lowest and the newest is
++        // read last, where the corner has room.
++        for (text, argb) in &lines {
++            self.native_text(draw, text, [x, y], *argb, true);
++            y -= line_height;
++            if y < 0.0 {
++                break;
++            }
++        }
++    }
+ }
+diff --git a/crates/horizon-client/src/gui_layers.rs b/crates/horizon-client/src/gui_layers.rs
+index fd94645..398bd98 100644
+--- a/crates/horizon-client/src/gui_layers.rs
++++ b/crates/horizon-client/src/gui_layers.rs
+@@ -43,8 +43,19 @@ static NONE: GuiLayers = GuiLayers {
+ /// The order with the native mods' layers, kept once at start (`register`).
+ static ORDER: OnceLock<GuiLayers> = OnceLock::new();
+ 
+-/// Places the layers native mods registered among vanilla's, once at start.
+-pub fn register(layers: Vec<GuiLayer>) {
++/// The layer the sandbox's own text is drawn on: a wasm mod cannot draw, so it leaves lines and
++/// the game draws them at the screen's bottom-left corner (`mod_api::hud_lines`).
++pub const SANDBOX_HUD: &str = "horizon:sandbox_hud";
++
++/// Places the layers native mods registered among vanilla's, once at start, with the sandbox's
++/// own text layer above them all.
++pub fn register(mut layers: Vec<GuiLayer>) {
++    if !layers.iter().any(|layer| layer.id == SANDBOX_HUD) {
++        layers.push(GuiLayer {
++            id: SANDBOX_HUD.to_owned(),
++            placement: GuiLayerPlacement::AboveAll,
++        });
++    }
+     if ORDER.set(GuiLayers::place(layers)).is_err() {
+         log::warn!("HUD layers were registered already; these are left out");
+     }
+diff --git a/crates/horizon-mod-vocab/src/hud_lines.rs b/crates/horizon-mod-vocab/src/hud_lines.rs
+new file mode 100644
+index 0000000..4f3ceab
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hud_lines.rs
+@@ -0,0 +1,98 @@
++//! Text a wasm mod puts on the HUD, drawn at the screen's bottom-left corner by the game.
++//!
++//! A wasm mod has no drawing surface of its own: it cannot reach the HUD's batch, so instead it
++//! leaves lines here and the game's own layer (`horizon:sandbox_hud`) draws them each frame, at
++//! the bottom-left corner, oldest line lowest. A line lives until its time runs out or the mod
++//! takes it back, so a mod that says something once still has it read for a few seconds.
++
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
++
++/// One line on the HUD.
++struct Line {
++    /// The line's id, as [`push`] answered it.
++    id: u64,
++    /// Which mod left it, so it can only take back its own.
++    owner: String,
++    /// What is drawn, already one line: no newlines.
++    text: String,
++    /// `0xAARRGGBB`.
++    argb: u32,
++    /// When it stops being drawn.
++    until: Instant,
++}
++
++static LINES: OnceLock<Mutex<Vec<Line>>> = OnceLock::new();
++static NEXT_ID: AtomicU64 = AtomicU64::new(1);
++
++fn lines() -> &'static Mutex<Vec<Line>> {
++    LINES.get_or_init(|| Mutex::new(Vec::new()))
++}
++
++/// Leaves `text` on the HUD for `ttl`, answering the line's id so the mod can take it back.
++/// Newlines and a very long line are cut: the HUD draws one line here.
++pub fn push(owner: &str, text: &str, argb: u32, ttl: Duration) -> u64 {
++    let text = one_line(text);
++    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
++    let Ok(mut lines) = lines().lock() else {
++        return id;
++    };
++    // A mod that talks a lot cannot flood the corner: its older lines go first.
++    if lines.len() >= 12 {
++        lines.remove(0);
++    }
++    lines.push(Line {
++        id,
++        owner: owner.to_owned(),
++        text,
++        argb,
++        until: Instant::now() + ttl,
++    });
++    id
++}
++
++/// Takes back one line, if it is `owner`'s.
++pub fn remove(owner: &str, id: u64) -> bool {
++    let Ok(mut lines) = lines().lock() else {
++        return false;
++    };
++    let Some(at) = lines
++        .iter()
++        .position(|line| line.id == id && line.owner == owner)
++    else {
++        return false;
++    };
++    lines.remove(at);
++    true
++}
++
++/// Removes every line `owner` left.
++pub fn clear(owner: &str) {
++    let Ok(mut lines) = lines().lock() else {
++        return;
++    };
++    lines.retain(|line| line.owner != owner);
++}
++
++/// The lines to draw now, oldest first, with the expired ones dropped.
++pub fn drawable() -> Vec<(String, u32)> {
++    let Ok(mut lines) = lines().lock() else {
++        return Vec::new();
++    };
++    let now = Instant::now();
++    lines.retain(|line| line.until > now);
++    lines
++        .iter()
++        .map(|line| (line.text.clone(), line.argb))
++        .collect()
++}
++
++/// `text` as one HUD line: its first line, cut at a character boundary if it is very long.
++fn one_line(text: &str) -> String {
++    let first = text.lines().next().unwrap_or("");
++    if first.chars().count() <= 96 {
++        return first.to_owned();
++    }
++    first.chars().take(96).collect()
++}
+diff --git a/crates/horizon-mod-vocab/src/lib.rs b/crates/horizon-mod-vocab/src/lib.rs
+index b4dc440..e11af44 100644
+--- a/crates/horizon-mod-vocab/src/lib.rs
++++ b/crates/horizon-mod-vocab/src/lib.rs
+@@ -24,6 +24,9 @@ mod generated {
+ include!(concat!(env!("OUT_DIR"), "/mod_api_exports_root.rs"));
+ include!(concat!(env!("OUT_DIR"), "/wire_generated.rs"));
+ 
++/// Text a wasm mod leaves on the HUD, drawn at the screen's bottom-left corner.
++pub mod hud_lines;
++
+ /// Where a wasm mod's own files live: `<this>/horizon-data/<mod id>/`. The game sets it once,
+ /// with the game folder it was given, before any mod loads; a mod's paths are resolved against
+ /// it and never leave its own tree.
+diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
+index c271541..e2ee9e5 100644
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -12,6 +12,7 @@ pub mod copy_probe;
+ pub mod fixture;
+ pub mod link;
+ mod mod_files;
++mod mod_hud;
+ mod module_cache;
+ pub use compile_child::compile_child;
+ #[cfg(test)]
+diff --git a/crates/horizon-mod-wasm/src/mod_hud.rs b/crates/horizon-mod-wasm/src/mod_hud.rs
+new file mode 100644
+index 0000000..61b0818
+--- /dev/null
++++ b/crates/horizon-mod-wasm/src/mod_hud.rs
+@@ -0,0 +1,117 @@
++//! Text a wasm mod puts on the HUD.
++//!
++//! A wasm mod cannot draw: the HUD's batch never reaches it. Instead it leaves lines here and the
++//! game's own layer (`horizon:sandbox_hud`) draws them each frame at the screen's bottom-left
++//! corner, oldest line lowest. A line lives for the time the mod asked for, so a mod that says
++//! something once is still read a few seconds later.
++//!
++//! The calls use ids of their own rather than the generated wire surface, so the layout hash that
++//! tells a mod it was built for this game stays as it was and the published std keeps loading.
++//!
++//! Every reply starts with a status byte, 0 accepted or 1 refused, then the payload:
++//!
++//! | id | input | payload on 0 | payload on 1 |
++//! |---|---|---|---|
++//! | `OP_HUD_TEXT` | text, argb, ttl in milliseconds | the line's id | message |
++//! | `OP_HUD_REMOVE` | the line's id | nothing | message |
++//! | `OP_HUD_CLEAR` | nothing | nothing | message |
++
++use std::time::Duration;
++
++use mod_api::hud_lines;
++use mod_api::wire::Writer;
++
++/// Leaves a line on the HUD.
++pub const OP_HUD_TEXT: u32 = 0xFFFF_FF16;
++/// Takes back one line this mod left.
++pub const OP_HUD_REMOVE: u32 = 0xFFFF_FF17;
++/// Takes back every line this mod left.
++pub const OP_HUD_CLEAR: u32 = 0xFFFF_FF18;
++
++/// The first and last id this module answers.
++const FIRST: u32 = OP_HUD_TEXT;
++const LAST: u32 = OP_HUD_CLEAR;
++
++/// The longest line the HUD takes, in bytes of UTF-8: far more than the corner shows.
++const MAX_TEXT: usize = 4096;
++/// The longest a line may stay, so a mod cannot pin text forever by mistake.
++const MAX_TTL_MS: u64 = 10 * 60 * 1000;
++
++/// Whether `id` is one of this module's calls.
++pub fn is_mine(id: u32) -> bool {
++    (FIRST..=LAST).contains(&id)
++}
++
++/// Answers `id` for `module` from `input` into `reply`; `is_mine(id)` must hold.
++pub fn serve(id: u32, module: &str, input: &[u8], reply: &mut Writer) {
++    let (status, payload, message) = match id {
++        OP_HUD_TEXT => text(module, input),
++        OP_HUD_REMOVE => remove(module, input),
++        OP_HUD_CLEAR => clear(module),
++        _ => (1, Vec::new(), "no such HUD call".to_owned()),
++    };
++    reply.put(&status);
++    reply.put(&payload);
++    reply.put_str(&message);
++}
++
++fn text(module: &str, input: &[u8]) -> (u8, Vec<u8>, String) {
++    let mut rest = input;
++    let Some(len) = take_u32(&mut rest) else {
++        return refused("a HUD line names no text");
++    };
++    let len = len as usize;
++    if len > MAX_TEXT {
++        return refused(format!("a HUD line is longer than {MAX_TEXT} bytes"));
++    }
++    if rest.len() < len + 8 {
++        return refused("a HUD line is cut short");
++    }
++    let Ok(body) = std::str::from_utf8(&rest[..len]) else {
++        return refused("a HUD line is not UTF-8");
++    };
++    let mut tail = &rest[len..];
++    let (Some(argb), Some(ttl)) = (take_u32(&mut tail), take_u32(&mut tail)) else {
++        return refused("a HUD line is cut short");
++    };
++    if !tail.is_empty() {
++        return refused("a HUD line carries more than it should");
++    }
++    let ttl = u64::from(ttl).min(MAX_TTL_MS);
++    if ttl == 0 {
++        return refused("a HUD line must stay for more than no time");
++    }
++    if body.trim().is_empty() {
++        return refused("a HUD line carries no text");
++    }
++    let id = hud_lines::push(module, body, argb, Duration::from_millis(ttl));
++    (0, id.to_le_bytes().to_vec(), String::new())
++}
++
++fn remove(module: &str, input: &[u8]) -> (u8, Vec<u8>, String) {
++    if input.len() != 8 {
++        return refused("a removed HUD line names one id");
++    }
++    let mut eight = [0u8; 8];
++    eight.copy_from_slice(input);
++    if hud_lines::remove(module, u64::from_le_bytes(eight)) {
++        (0, Vec::new(), String::new())
++    } else {
++        refused("this mod left no such HUD line")
++    }
++}
++
++fn clear(module: &str) -> (u8, Vec<u8>, String) {
++    hud_lines::clear(module);
++    (0, Vec::new(), String::new())
++}
++
++fn take_u32(input: &mut &[u8]) -> Option<u32> {
++    let (head, tail) = input.split_first_chunk::<4>()?;
++    *input = tail;
++    Some(u32::from_le_bytes(*head))
++}
++
++fn refused(message: impl Into<String>) -> (u8, Vec<u8>, String) {
++    (1, Vec::new(), message.into())
++}
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+index 4fe5a3b..d210e22 100644
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -784,6 +784,13 @@ fn host(
+             .ok_or_else(|| wasmtime::Error::msg("no calling module"))?;
+         log::error!("wasm mod {module}: {message}");
+         Ok(())
++    } else if crate::mod_hud::is_mine(id) {
++        // Text for the HUD's bottom-left corner. The mod cannot draw, so the game's own layer
++        // draws what it leaves here; the wire layout stays as it is.
++        let module = unsafe { (&*cx).module.as_ref().map(|module| module.id.clone()) }
++            .ok_or_else(|| wasmtime::Error::msg("no calling module"))?;
++        crate::mod_hud::serve(id, &module, &input, &mut reply);
++        Ok(())
+     } else if crate::mod_files::is_mine(id) {
+         // A mod's own files, under the game folder this start was given. Answered here rather
+         // than by the generated surface, so the wire layout every other mod was built for stays
