@@ -1,0 +1,96 @@
+--- a/crates/horizon-mod-wasm/src/link.rs
++++ b/crates/horizon-mod-wasm/src/link.rs
+@@ -229,6 +229,10 @@
+         let mut table_slot = table_next;
+         let mut func_slots: BTreeMap<String, u32> = BTreeMap::new();
+         for (index, (layout, member)) in parsed.iter().zip(members).enumerate() {
++            // Exports by the name with every crate disambiguator folded away, made at most once
++            // per member: what a mod built against another build of the same std asks for is
++            // here under its build's disambiguators, and only that part of the name differs.
++            let mut same_meaning: Option<BTreeMap<String, Vec<Extern>>> = None;
+             let mut imports = Vec::new();
+             let own_exports: BTreeMap<_, _> = layout
+                 .module
+@@ -363,10 +367,41 @@
+                                 .map_err(|e| load(e, member.name))?,
+                             )
+                         }
+-                        ("env", symbol, ExternType::Func(_)) => match symbols.get(symbol) {
+-                            Some((_, found @ Extern::Func(_))) => found.clone(),
+-                            _ => return Err(unresolved()),
+-                        },
++                        ("env", symbol, ExternType::Func(want)) => {
++                            if let Some((_, found @ Extern::Func(_))) = symbols.get(symbol) {
++                                found.clone()
++                            } else {
++                                // The same function, out of another build of the same std: the
++                                // name differs in its crate disambiguators alone, and the
++                                // signature has to agree before it is called. A name that
++                                // folds to one of another signature is refused, not guessed.
++                                let index = same_meaning.get_or_insert_with(|| {
++                                    let mut index: BTreeMap<String, Vec<Extern>> = BTreeMap::new();
++                                    for (name, (_, exported)) in &symbols {
++                                        if let Some(key) = folded(name) {
++                                            index.entry(key).or_default().push(exported.clone());
++                                        }
++                                    }
++                                    index
++                                });
++                                let mut same = None;
++                                if let Some(key) = folded(symbol) {
++                                    for candidate in index.get(&key).into_iter().flatten() {
++                                        let Extern::Func(func) = candidate else {
++                                            continue;
++                                        };
++                                        let ty = func.ty(&store);
++                                        if ty.params().eq(want.params())
++                                            && ty.results().eq(want.results())
++                                        {
++                                            same = Some(candidate.clone());
++                                            break;
++                                        }
++                                    }
++                                }
++                                same.ok_or_else(unresolved)?
++                            }
++                        }
+                         _ => return Err(unresolved()),
+                     }
+                 };
+@@ -589,3 +624,36 @@
+         })
+     }
+ }
++
++/// `symbol` with every crate disambiguator folded to `C*_`, when it is a v0 mangled name that
++/// carries one. The disambiguator is a property of the build, not of the function, so two builds
++/// of one std name the same function differently and nothing else — which is what lets a mod built
++/// against one build link to the std shipped with another. The eleven-character floor keeps an
++/// ordinary identifier that merely opens with `C` from being folded, and a name with nothing to
++/// fold stays unnamed here rather than matching another name for free.
++fn folded(symbol: &str) -> Option<String> {
++    if !symbol.starts_with("_R") || !symbol.is_ascii() {
++        return None;
++    }
++    let bytes = symbol.as_bytes();
++    let mut out = Vec::with_capacity(bytes.len());
++    let mut at = 0;
++    let mut any = false;
++    while at < bytes.len() {
++        if bytes[at] == b'C' {
++            let mut end = at + 1;
++            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
++                end += 1;
++            }
++            if end - at - 1 >= 11 && end < bytes.len() && bytes[end] == b'_' {
++                out.extend_from_slice(b"C*_");
++                at = end + 1;
++                any = true;
++                continue;
++            }
++        }
++        out.push(bytes[at]);
++        at += 1;
++    }
++    any.then(|| String::from_utf8(out).expect("an ASCII name stays ASCII"))
++}
