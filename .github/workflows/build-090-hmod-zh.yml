@@ -95,6 +95,9 @@ jobs:
           # into the one dispatch list beside the native entries, and the Mods page shows the
           # sandbox's own refusals again.
           git apply --verbose -p1 ../0012-wasm-runtime.patch
+          # (0013) a mod that declares `side = "server"` is accepted: a phone that hosts its own
+          # world runs the server loop in the same process, so that side belongs here too.
+          git apply --verbose -p1 ../0013-server-side.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
           sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
@@ -141,6 +144,8 @@ jobs:
           grep -q 'initialize: horizon_mod_wasm::initialize' crates/horizon-mod-host/src/loading.rs
           grep -q 'horizon-mod-wasm = { path = "../horizon-mod-wasm" }' crates/horizon-mod-host/Cargo.toml
           ! grep -q 'which Starling no longer runs' crates/horizon-mod-host/src/loading.rs
+          # (0013) no package side is refused any more.
+          ! grep -q 'is not a supported package side' crates/horizon-mod-package/src/manifest.rs
           ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
           test -f crates/horizon-client/src/hanhua_zh.json
           test -f crates/horizon-client/assets/horizon/lang/zh_cn.json
