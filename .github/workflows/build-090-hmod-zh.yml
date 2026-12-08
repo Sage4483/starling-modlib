@@ -98,6 +98,9 @@ jobs:
           # (0013) a mod that declares `side = "server"` is accepted: a phone that hosts its own
           # world runs the server loop in the same process, so that side belongs here too.
           git apply --verbose -p1 ../0013-server-side.patch
+          # (0014) a data symbol asked for by another build of the same std is found by its
+          # folded name, as a function already was: the disambiguators are the build's.
+          git apply --verbose -p1 ../0014-data-symbol-folding.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
           sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
@@ -144,6 +147,8 @@ jobs:
           grep -q 'initialize: horizon_mod_wasm::initialize' crates/horizon-mod-host/src/loading.rs
           grep -q 'horizon-mod-wasm = { path = "../horizon-mod-wasm" }' crates/horizon-mod-host/Cargo.toml
           ! grep -q 'which Starling no longer runs' crates/horizon-mod-host/src/loading.rs
+          # (0014) a GOT.mem name is matched with its disambiguators folded.
+          grep -q 'let found = match symbols.get(symbol) {' crates/horizon-mod-wasm/src/link.rs
           # (0013) no package side is refused any more.
           ! grep -q 'is not a supported package side' crates/horizon-mod-package/src/manifest.rs
           ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
