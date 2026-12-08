@@ -101,6 +101,9 @@ jobs:
           # (0014) a data symbol asked for by another build of the same std is found by its
           # folded name, as a function already was: the disambiguators are the build's.
           git apply --verbose -p1 ../0014-data-symbol-folding.patch
+          # (0015) a function slot (`GOT.func`) asked for by another build of the same std is
+          # found by its folded name too: `core::fmt`'s Display impls reach the table that way.
+          git apply --verbose -p1 ../0015-dynamic-call-folding.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
           sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
@@ -149,6 +152,8 @@ jobs:
           ! grep -q 'which Starling no longer runs' crates/horizon-mod-host/src/loading.rs
           # (0014) a GOT.mem name is matched with its disambiguators folded.
           grep -q 'let found = match symbols.get(symbol) {' crates/horizon-mod-wasm/src/link.rs
+          # (0015) and so is a GOT.func name, which is how `core::fmt` meets the table.
+          grep -c 'let found: Option<wasmtime::Func> = match symbols.get(symbol) {' crates/horizon-mod-wasm/src/link.rs
           # (0013) no package side is refused any more.
           ! grep -q 'is not a supported package side' crates/horizon-mod-package/src/manifest.rs
           ! grep -q 'pub fn remove_wasm_std' crates/horizon-client/src/preparer.rs
