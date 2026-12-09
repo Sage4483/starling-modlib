@@ -1,0 +1,95 @@
+diff --git a/crates/horizon-client/src/game/entities/melee.rs b/crates/horizon-client/src/game/entities/melee.rs
+index 81c52ee..b10a44f 100644
+--- a/crates/horizon-client/src/game/entities/melee.rs
++++ b/crates/horizon-client/src/game/entities/melee.rs
+@@ -213,6 +213,17 @@ impl Game<'_> {
+ 
+ impl Game<'_> {}
+ 
++impl Game<'_> {
++    /// A native mod's attack call for `player`: `Minecraft.startAttack`, the player's own click,
++    /// run with them swapped in so the crosshair, reach, charge and drops are theirs.
++    pub(crate) fn player_attack(&mut self, player: mod_api::PlayerRef) -> bool {
++        if self.remote.is_some() {
++            return false;
++        }
++        let mut hit = false;
++        self.with_native_mod_player(player, |game| hit = game.attack()) && hit
++    }
++}
+ impl Game<'_> {
+     /// `Player.attack` on a mob: the damage, knockback, sweep, particles and
+     /// sounds.
+diff --git a/crates/horizon-client/src/game/items/item_actions.rs b/crates/horizon-client/src/game/items/item_actions.rs
+index 24d6b6b..b997b78 100644
+--- a/crates/horizon-client/src/game/items/item_actions.rs
++++ b/crates/horizon-client/src/game/items/item_actions.rs
+@@ -9,6 +9,18 @@ impl Game<'_> {
+         self.with_player_actor(|game| game.use_item_as_player())
+     }
+ 
++    /// A native mod's use call for `player`: `Minecraft.startUseItem` with them swapped in, so
++    /// the crosshair, the held stack and every behaviour a use runs are theirs.
++    pub(crate) fn player_use_item(&mut self, player: mod_api::PlayerRef) -> bool {
++        if self.remote.is_some() {
++            return false;
++        }
++        let mut used = false;
++        self.with_native_mod_player(player, |game| {
++            used = matches!(game.use_item_as_player(), Ok(Some(_)));
++        }) && used
++    }
++
+     /// `Minecraft.startUseItem`: the main hand, then the off hand.
+     pub(super) fn use_item_as_player(&mut self) -> Result<Option<Hand>> {
+         // Spectators only look (MultiPlayerGameMode.useItemOn/useItem pass),
+diff --git a/crates/horizon-client/src/game/modding/native_server.rs b/crates/horizon-client/src/game/modding/native_server.rs
+index d403a35..673b6a0 100644
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -1795,6 +1795,16 @@ impl Game<'_> {
+         orb.age = age.unwrap_or(orb.age);
+         true
+     }
++    /// The same swap as [`Self::native_as_player_handle`], for game modules outside `modding`
++    /// that a native mod's call reaches (`player_attack`, `player_use_item`).
++    pub(crate) fn with_native_mod_player(
++        &mut self,
++        player: mod_api::PlayerRef,
++        f: impl FnOnce(&mut Self),
++    ) -> bool {
++        self.native_as_player_handle(player, f)
++    }
++
+     pub(super) fn native_as_player_handle(
+         &mut self,
+         player: PlayerRef,
+diff --git a/crates/horizon-mod-vocab/src/host/players.rs b/crates/horizon-mod-vocab/src/host/players.rs
+index 1f6b050..0f0ff5f 100644
+--- a/crates/horizon-mod-vocab/src/host/players.rs
++++ b/crates/horizon-mod-vocab/src/host/players.rs
+@@ -845,6 +845,24 @@ pub trait PlayersBackendMut {
+     #[access(WorldOnly)]
+     fn player_remove_fake(&mut self, player: PlayerRef) -> bool;
+     /// Side: server.
++    /// The player's own attack at their crosshair target (`Minecraft.startAttack`,
++    /// `Player.attack`): the attack charge, crits, knockback, the swing after a mob is hit, and
++    /// boats, frames, armor stands and paintings in reach broken as a click breaks them. Works
++    /// for the acting player inside their hook and for any live player of the world, a fake
++    /// included. Returns false for a stale, offline or displaced player, a spectator, and a
++    /// click that reaches nothing.
++    #[access(WorldOnly)]
++    fn player_attack(&mut self, player: PlayerRef) -> bool;
++    /// Side: server.
++    /// The player's own use key (`Minecraft.startUseItem`): the main hand, then the off hand, at
++    /// whatever the crosshair names first (an entity, then a block, then the held item's own use
++    /// at nothing), with every block and item behaviour and mod hook an ordinary use runs. Works
++    /// for the acting player inside their hook and for any live player of the world, a fake
++    /// included. Returns true when a hand's use was reached; false for an unreachable player, a
++    /// spectator, and when both hands pass.
++    #[access(WorldOnly)]
++    fn player_use_item(&mut self, player: PlayerRef) -> bool;
++    /// Side: server.
+     /// `Player.awardStat(stat, amount)`: adds `amount`, as the game does
+     /// for its own counts, so `player_stat_award` hears it and may rewrite or cancel
+     /// it, and scoreboard criteria follow. False for a player it can't

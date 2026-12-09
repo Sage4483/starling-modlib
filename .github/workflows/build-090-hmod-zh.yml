@@ -104,9 +104,12 @@ jobs:
           # (0015) a function slot (`GOT.func`) asked for by another build of the same std is
           # found by its folded name too: `core::fmt`'s Display impls reach the table that way.
           git apply --verbose -p1 ../0015-dynamic-call-folding.patch
+          # (0016) two real player actions for a mod's bot: `player_attack` runs the game's own
+          # `Player.attack` with the bot swapped in, `player_use_item` its own use key.
+          git apply --verbose -p1 ../0016-player-bot-api.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
-          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 15/' packaging/android/build_apk.py
+          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 16/' packaging/android/build_apk.py
           # The std the wasm mods are linked against, carried in the APK's assets: a `.hmod`
           # copied into `horizon-mods/` needs nothing beside it.
           mkdir -p packaging/android/wasm-std
