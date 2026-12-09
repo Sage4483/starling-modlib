@@ -125,7 +125,7 @@ jobs:
 
           # What this build must be, checked, not assumed.
           grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
-          grep -q 'VERSION_CODE = 15' packaging/android/build_apk.py
+          grep -q 'VERSION_CODE = 16' packaging/android/build_apk.py
           grep -q 'id.endsWith(".hmod") ? "StarlingHmod"' packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
           grep -q 'fn folded(symbol: &str)' crates/horizon-mod-wasm/src/link.rs
           grep -q 'same.ok_or_else(unresolved)' crates/horizon-mod-wasm/src/link.rs
