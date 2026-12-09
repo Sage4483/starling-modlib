@@ -1,0 +1,91 @@
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -431,28 +431,45 @@
+         uuid: u128,
+         name: &str,
+     ) -> Option<PlayerRef> {
+-        if !self.level_in_place(level)
+-            || !self.lan_guest_swaps.is_empty()
+-            || !horizon_client::lan::conn::valid_name(name)
+-        {
++        if !self.level_in_place(level) {
++            log::warn!("fake_player refused: the level asked for is not the one in place");
++            return None;
++        }
++        if !self.lan_guest_swaps.is_empty() {
++            log::warn!(
++                "fake_player refused: {} guest swap(s) still running",
++                self.lan_guest_swaps.len()
++            );
+             return None;
+         }
+-        let epoch = self.native_lifecycle.epoch()?;
++        if !horizon_client::lan::conn::valid_name(name) {
++            log::warn!("fake_player refused: invalid name {name:?}");
++            return None;
++        }
++        let Some(epoch) = self.native_lifecycle.epoch() else {
++            log::warn!("fake_player refused: no native lifecycle epoch");
++            return None;
++        };
+         if self
+             .level
+             .player_uuid
+             .map(horizon_client::lan::playerdata::ints_uuid)
+             == Some(uuid)
+         {
++            log::warn!("fake_player refused: the uuid asked for is the host player's own");
+             return None;
+         }
+-        let host = self.lan.as_ref()?;
++        let Some(host) = self.lan.as_ref() else {
++            log::warn!("fake_player refused: the world is not open to LAN (no lan host)");
++            return None;
++        };
+         if host
+             .hub
+             .guests
+             .iter()
+             .any(|g| g.uuid == uuid && g.participates_online())
+         {
++            log::warn!("fake_player refused: a real online guest already has that uuid");
+             return None;
+         }
+         if let Some(g) = host
+@@ -466,15 +483,30 @@
+                 uuid,
+             ));
+         }
+-        let id = self.next_entity.checked_add(1)?;
+-        let entity_id = i32::try_from(id).ok()?;
+-        let motion = PlayerMotion::new(
++        let Some(id) = self.next_entity.checked_add(1) else {
++            log::warn!("fake_player refused: the entity id counter is exhausted");
++            return None;
++        };
++        let Ok(entity_id) = i32::try_from(id) else {
++            log::warn!("fake_player refused: entity id {id} does not fit an i32");
++            return None;
++        };
++        let Some(motion) = PlayerMotion::new(
+             self.motion,
+             horizon_core::geometry::Vec3::new(0.0, 0.0, 0.0),
+         )
+-        .ok()?;
+-        let host = self.lan.as_mut()?;
+-        let conn = host.hub.lan.shared.next_id()?;
++        .ok() else {
++            log::warn!("fake_player refused: no player motion can be built");
++            return None;
++        };
++        let Some(host) = self.lan.as_mut() else {
++            log::warn!("fake_player refused: the lan host went away between the two reads");
++            return None;
++        };
++        let Some(conn) = host.hub.lan.shared.next_id() else {
++            log::warn!("fake_player refused: the connection id allocator gave nothing");
++            return None;
++        };
+         let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
+         guest.dimension = level.dimension_id().to_owned();
+         host.hub.guests.push(guest);

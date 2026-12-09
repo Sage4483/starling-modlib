@@ -107,9 +107,12 @@ jobs:
           # (0016) two real player actions for a mod's bot: `player_attack` runs the game's own
           # `Player.attack` with the bot swapped in, `player_use_item` its own use key.
           git apply --verbose -p1 ../0016-player-bot-api.patch
+          # (0017) why a fake player was refused, in latest.log: every refusal point of
+          # `Game::fake_player` says which condition failed.
+          git apply --verbose -p1 ../0017-fake-player-diagnostics.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
-          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 16/' packaging/android/build_apk.py
+          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 17/' packaging/android/build_apk.py
           # The std the wasm mods are linked against, carried in the APK's assets: a `.hmod`
           # copied into `horizon-mods/` needs nothing beside it.
           mkdir -p packaging/android/wasm-std
@@ -125,7 +128,7 @@ jobs:
 
           # What this build must be, checked, not assumed.
           grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
-          grep -q 'VERSION_CODE = 16' packaging/android/build_apk.py
+          grep -q 'VERSION_CODE = 17' packaging/android/build_apk.py
           grep -q 'id.endsWith(".hmod") ? "StarlingHmod"' packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
           grep -q 'fn folded(symbol: &str)' crates/horizon-mod-wasm/src/link.rs
           grep -q 'same.ok_or_else(unresolved)' crates/horizon-mod-wasm/src/link.rs
