@@ -1,0 +1,67 @@
+# The std the wasm mods are linked against, built by the game's own tool instead of by hand:
+# `cargo horizon-mod wasm-std` links the std rlibs whole (`--whole-archive`), keeps every
+# section (`--no-gc-sections`), exports every symbol (`--export-all`) and turns the core start
+# section into `__wasm_start`. A hand-linked std left a function slot empty and every mod
+# trapped in `horizon_layout` on it — this builds the one the game actually ships.
+name: std-090-official
+on: [workflow_dispatch]
+jobs:
+  std:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: swap
+        run: |
+          set -e
+          where=/mnt
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; fi
+          sudo fallocate -l 10G "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+      - name: src (stock v0.9.0 + translation + our patches)
+        run: |
+          set -ex
+          curl -sSL --retry 3 -o /tmp/kit.zip "https://raw.githubusercontent.com/Sage4483/starling-/main/kit.zip"
+          test -s /tmp/kit.zip
+          rm -rf /tmp/kit && mkdir -p /tmp/kit && unzip -q -o /tmp/kit.zip -d /tmp/kit
+          test -f /tmp/kit/汉化改动.patch
+          curl -L --retry 3 -o /tmp/src.tar.gz "https://codeload.github.com/starling-client/starling/tar.gz/refs/tags/v0.9.0"
+          tar xzf /tmp/src.tar.gz
+          mv starling-0.9.0 starling
+          cd starling
+          git init -q .
+          git config user.email build@local
+          git config user.name build
+          git apply --verbose -p1 /tmp/kit/汉化改动.patch
+          cp /tmp/kit/CJK-Regular.ttf /tmp/kit/CJK-Medium.ttf /tmp/kit/CJK-Bold.ttf crates/horizon-theme/fonts/
+          for p in 0003-hmod-variant 0006-hmod-game-folder 0007-abi-symbol-folding \
+                   0008-sandbox-on-zh-base 0009-mod-files 0010-hud-lines 0011-container-preview \
+                   0012-wasm-runtime 0013-server-side 0014-data-symbol-folding 0015-dynamic-call-folding; do
+            git apply --verbose -p1 "../$p.patch"
+          done
+          grep -q 'fn folded(symbol: &str)' crates/horizon-mod-wasm/src/link.rs
+          grep -q 'same.ok_or_else(unresolved)' crates/horizon-mod-wasm/src/link.rs
+      - name: rust
+        working-directory: starling
+        run: |
+          chmod +x tools/ci/rustup_install.sh
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+      - name: std
+        working-directory: starling
+        run: |
+          set -e
+          out="$PWD/horizon-wasm-std-official.wasm"
+          cargo run --release -p cargo-horizon-mod -- wasm-std "$out"
+          ls -l "$out"
+          sha256sum "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: std-090-official
+          path: starling/horizon-wasm-std-official.wasm
+          if-no-files-found: error
+          retention-days: 90
