@@ -14,7 +14,7 @@ Starling（Minecraft Java 版手机启动器/客户端 0.9.0）的**模组打包
 | `build-090-schematic.yml` | 手动 | 单投影包 | 只带 `schematic` 投影模组，用来单独验证投影改动 |
 | `build-090-stock.yml` | 手动 | `Starling Dev` | 上游原版 0.9.0，不打任何补丁，包名 `…starling.dev`，可与上面两个共存，用来做对照 |
 | `build-mod.yml` | 手动 | 单模组库 | 只编 `modlib`（模组宿主），轻量验证 |
-| `build-090-mods-push.yml` | **push 自动** | 同全模组包 | 往本仓库上传任何文件都会自动跑一次，约 25–27 分钟，注意别误触 |
+| `build-090-mods-push.yml` | 手动 `workflow_dispatch` | 同全模组包 | 原来的 push 自动触发已关掉（一上传文件就起 25 分钟构建太浪费），要跑就手动点 |
 
 一次构建大概 25–30 分钟（要现编 137 MB 的 mod host，CI 机器内存不够，工作流里用 `fallocate` 挂了 10 GB swap 才编得动），所以别指望几分钟出包。
 
@@ -73,5 +73,5 @@ git apply schematic090.patch # 再打投影补丁
 
 - **构建卡在 `build` 步骤半小时**：正常，mod host 编译就是慢；看日志里 `Finished release` 出现才算快好了。
 - **`No space left on device` / 被 OOM kill**：工作流已经挂了 swap，如果还挂，把 `CARGO_BUILD_JOBS` 再调小。
-- **一上传文件就自动开始构建**：`build-090-mods-push.yml` 是 `on: [push]`，改 README 也算 push。只想改文档不想构建，就把这个工作流的触发改成只留 `workflow_dispatch`。
+- **推代码不会再自动构建了**：`build-090-mods-push.yml`、`build-090-hmod.yml`、`build-090-hmod-zh.yml` 的 `push` 触发都已去掉，只剩 `workflow_dispatch`，改文档、改补丁都不会带起 0.9.0 那三条线。
 - **APK 装上了但模组没生效**：确认装的是 `apk-mods-090` 那个包（11 模组），单投影包只有 `schematic`。
