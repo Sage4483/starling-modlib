@@ -1,8 +1,8 @@
 diff --git a/crates/sunrise-mod-api-gen/src/patch.rs b/crates/sunrise-mod-api-gen/src/patch.rs
-index ef85e743..a0b81e38 100644
+index ef85e743..42b6c30a 100644
 --- a/crates/sunrise-mod-api-gen/src/patch.rs
 +++ b/crates/sunrise-mod-api-gen/src/patch.rs
-@@ -466,6 +466,42 @@ impl Source {
+@@ -466,6 +466,47 @@ impl Source {
      /// Under a pinned lower crate's cfg the scope is then configured: an item that build leaves
      /// out is dropped, and a gate it decided is gone.
      pub(crate) fn module(&mut self, path: &str) -> Result<&Module, String> {
@@ -32,6 +32,11 @@ index ef85e743..a0b81e38 100644
 +                    crate::source::module_files(&self.root, first.clone(), lib.clone(), dir, false)
 +                {
 +                    for file in files {
++                        // A module the mirror already holds keeps its one entry: a second copy of
++                        // the same file would be rewritten (and its hooks installed) twice.
++                        if self.files.contains_key(&file.module) {
++                            continue;
++                        }
 +                        self.files.entry(file.module.clone()).or_default().push(file.into());
 +                    }
 +                }
@@ -45,7 +50,7 @@ index ef85e743..a0b81e38 100644
          if !self.parsed.contains_key(path) {
              let files = self.files.get(path).cloned().unwrap_or_default();
              // The fragments the index followed; only their invocations are dropped below.
-@@ -1026,7 +1062,13 @@ pub(crate) fn replaceable_with_binding(
+@@ -1026,7 +1067,13 @@ pub(crate) fn replaceable_with_binding(
          }
      }
      if let Some(block) = &found.owner

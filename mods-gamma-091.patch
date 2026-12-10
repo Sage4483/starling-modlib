@@ -1,5 +1,5 @@
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
-index bf3642fd..e20437f6 100644
+index bf3642fd..7daf4f81 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
 @@ -722,6 +722,16 @@ impl crate::game::ClientGame<'_> {
@@ -8,9 +8,9 @@ index bf3642fd..e20437f6 100644
          }
 +        // A gamma or full-brightness mod scales the player's own brightness here, once per
 +        // visual tick. With no listener nothing is written and the slider stays the game's.
-+        let mut scale = None;
++        let mut scale = 1.0;
 +        self.native_gamma_scale(&mut scale);
-+        if let Some(scale) = scale.filter(|scale| scale.is_finite() && *scale >= 0.0) {
++        if scale.is_finite() && scale >= 0.0 {
 +            let base = self.client.settings.gamma as f32;
 +            if let Some(renderer) = self.client.renderer.0.as_mut() {
 +                renderer.gamma = base * scale;
@@ -21,7 +21,7 @@ index bf3642fd..e20437f6 100644
      /// light and whether the biome has precipitation.
 diff --git a/crates/sunrise-client-gameplay/src/game/native_hooks/gamma_scale.rs b/crates/sunrise-client-gameplay/src/game/native_hooks/gamma_scale.rs
 new file mode 100644
-index 00000000..fa4d31e3
+index 00000000..60ee9b92
 --- /dev/null
 +++ b/crates/sunrise-client-gameplay/src/game/native_hooks/gamma_scale.rs
 @@ -0,0 +1,9 @@
@@ -29,8 +29,8 @@ index 00000000..fa4d31e3
 +
 +impl ClientGame<'_> {
 +    /// The multiplier the renderer applies to the player's own brightness (`Options.gamma`),
-+    /// once per visual tick. `None` leaves the player's slider alone.
-+    pub(in crate::game) fn native_gamma_scale(&self, scale: &mut Option<f32>) {
++    /// once per visual tick. It starts at `1.0`, the player's own slider.
++    pub(in crate::game) fn native_gamma_scale(&self, scale: &mut f32) {
 +        self.fire_gamma_scale(scale);
 +    }
 +}
@@ -48,27 +48,26 @@ index 9369dbca..b4b7edc8 100644
  #[path = "cut_merged_render_frame_post.rs"]
 diff --git a/crates/sunrise-mod-vocab/src/hooks/gamma_scale.rs b/crates/sunrise-mod-vocab/src/hooks/gamma_scale.rs
 new file mode 100644
-index 00000000..86182815
+index 00000000..00a83ba2
 --- /dev/null
 +++ b/crates/sunrise-mod-vocab/src/hooks/gamma_scale.rs
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,18 @@
 +//! The `gamma_scale` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
 +
 +pub trait Hooks {
 +    /// The multiplier the renderer applies to the player's own brightness (`Options.gamma`) when it
-+    /// builds the lightmap, once per visual tick. `scale` starts as `None`: the game leaves the
-+    /// player's slider alone. Set `Some(multiplier)` to scale it (`1.0` is the vanilla slider, `2.0`
-+    /// twice as bright, `0.5` half), as a gamma or full-bright mod does; a value below zero is
-+    /// treated as zero, and one that is not finite is ignored. Client-side, in a world or not.
++    /// builds the lightmap, once per visual tick. `scale` starts as `1.0`, the player's own
++    /// slider: multiply it (`2.0` twice as bright, `0.5` half) as a gamma or full-bright mod does;
++    /// a value below zero is treated as zero, and one that is not finite is ignored.
++    /// Client-side, in a world or not.
 +    /// Diverges from upstream: new hook.
 +    #[hook(
 +        receiver = "read",
 +        dispatch = "flat",
 +        side = "client",
-+        contract = "collect",
-+        out = "scale",
++        contract = "listen",
 +        neoforge = "none (Sunrise-only; NeoForge has no counterpart)"
 +    )]
-+    fn gamma_scale(scale: &mut Option<f32>);
++    fn gamma_scale(scale: &mut f32);
 +}
 \ No newline at end of file
