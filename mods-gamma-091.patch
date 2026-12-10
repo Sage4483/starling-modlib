@@ -1,5 +1,5 @@
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
-index bf3642fd..7daf4f81 100644
+index bf3642fd..14c7d128 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
 @@ -722,6 +722,16 @@ impl crate::game::ClientGame<'_> {
@@ -8,7 +8,7 @@ index bf3642fd..7daf4f81 100644
          }
 +        // A gamma or full-brightness mod scales the player's own brightness here, once per
 +        // visual tick. With no listener nothing is written and the slider stays the game's.
-+        let mut scale = 1.0;
++        let mut scale: f32 = 1.0;
 +        self.native_gamma_scale(&mut scale);
 +        if scale.is_finite() && scale >= 0.0 {
 +            let base = self.client.settings.gamma as f32;

@@ -1,56 +1,8 @@
 diff --git a/crates/sunrise-mod-api-gen/src/patch.rs b/crates/sunrise-mod-api-gen/src/patch.rs
-index ef85e743..42b6c30a 100644
+index ef85e743..0473e9bf 100644
 --- a/crates/sunrise-mod-api-gen/src/patch.rs
 +++ b/crates/sunrise-mod-api-gen/src/patch.rs
-@@ -466,6 +466,47 @@ impl Source {
-     /// Under a pinned lower crate's cfg the scope is then configured: an item that build leaves
-     /// out is dropped, and a gate it decided is gone.
-     pub(crate) fn module(&mut self, path: &str) -> Result<&Module, String> {
-+        // A mirrored module's own imports can name a crate the layout files never registered (the
-+        // client's runtime crate): read that crate before deciding the module is missing.
-+        if !self.files.contains_key(path) {
-+            let first = path.split("::").next().unwrap_or(path).to_owned();
-+            let known = self
-+                .files
-+                .keys()
-+                .any(|key| key == &first || key.starts_with(&format!("{first}::")));
-+            if !known && !first.is_empty() {
-+                self.load(&first)?;
-+            }
-+            // A crate the layout lists by its modules alone is still a crate the mirror can read: a
-+            // copied `use sunrise_client::…` names its modules, and the game kept it as a domain, so
-+            // `load` skipped it. Read its tree here instead, whenever the module asked for is missing.
-+            if !self.files.contains_key(path)
-+                && !first.is_empty()
-+                && let Ok((_, lib)) = crate::source::crate_root(&self.root, &first)
-+            {
-+                let dir = lib
-+                    .parent()
-+                    .map(std::path::Path::to_path_buf)
-+                    .unwrap_or_else(|| lib.clone());
-+                if let Ok(files) =
-+                    crate::source::module_files(&self.root, first.clone(), lib.clone(), dir, false)
-+                {
-+                    for file in files {
-+                        // A module the mirror already holds keeps its one entry: a second copy of
-+                        // the same file would be rewritten (and its hooks installed) twice.
-+                        if self.files.contains_key(&file.module) {
-+                            continue;
-+                        }
-+                        self.files.entry(file.module.clone()).or_default().push(file.into());
-+                    }
-+                }
-+                self.files.entry(first).or_default().push(SourceFile {
-+                    path: lib,
-+                    cfg: Vec::new(),
-+                    included: false,
-+                });
-+            }
-+        }
-         if !self.parsed.contains_key(path) {
-             let files = self.files.get(path).cloned().unwrap_or_default();
-             // The fragments the index followed; only their invocations are dropped below.
-@@ -1026,7 +1067,13 @@ pub(crate) fn replaceable_with_binding(
+@@ -1026,7 +1026,13 @@ pub(crate) fn replaceable_with_binding(
          }
      }
      if let Some(block) = &found.owner
