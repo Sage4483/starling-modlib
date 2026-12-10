@@ -1,0 +1,20 @@
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -436,11 +436,14 @@
+             return None;
+         }
+         if !self.lan_guest_swaps.is_empty() {
+-            log::warn!(
+-                "fake_player refused: {} guest swap(s) still running",
++            // A guest turn in flight borrows the host's records; a fake player is a
++            // separate body with its own, so it can still be made. The swap list is
++            // logged rather than refused: in singleplayer the host's own turn keeps
++            // one entry for most of a session, which refused every spawn.
++            log::info!(
++                "fake_player: {} guest swap(s) running, making the fake anyway",
+                 self.lan_guest_swaps.len()
+             );
+-            return None;
+         }
+         if !horizon_client::lan::conn::valid_name(name) {
+             log::warn!("fake_player refused: invalid name {name:?}");
