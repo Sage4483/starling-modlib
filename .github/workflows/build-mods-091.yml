@@ -1,0 +1,177 @@
+name: build-mods-091
+# Starling 0.9.1 with the Chinese translation and the native mods compiled into the APK's
+# `native-libs` (tools/android_native_sdk.py mods): the game opens them at its start, no compile,
+# no download (NativeMods.seedFromAssets, mods-seed.patch).
+#
+# With `staged` (the default, as the arm64 release build), the tree is the staged game
+# (tools/prebuilt_game.py stage), which mods with `[native.*]` rows — Frontier, Gamma, Supercam —
+# are built against; the stage's own `stage-in` copy (post-widen, the one functions.json was made from) is
+# SUNRISE_UNSTAGED_SOURCE.
+on:
+  workflow_dispatch:
+    inputs:
+      mods:
+        description: "mods in mods/ to compile, by file name without .smod"
+        default: "bridging ultimine supercam appleskin jade shulker frontier gamma"
+      staged:
+        description: "build from the staged game (needed by mods with [native.*] rows)"
+        type: boolean
+        default: true
+      diag:
+        description: "print the function index entries for the nine injection points"
+        type: boolean
+        default: false
+      patch_only:
+        description: "stop once the mods have compiled, without an APK"
+        type: boolean
+        default: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: checkout-own
+        uses: actions/checkout@v4
+      - name: swap
+        run: |
+          set -e
+          where=/mnt
+          size=10G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=10G; fi
+          sudo swapoff -a || true
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+      - name: prep
+        run: |
+          set -ex
+          test -f kit091.zip || (echo "MISSING kit091.zip in repo root"; exit 1)
+          rm -rf /tmp/kit && mkdir -p /tmp/kit
+          unzip -o kit091.zip -d /tmp/kit
+          curl -L -o /tmp/src.tar.gz "https://codeload.github.com/starling-client/starling/tar.gz/refs/tags/v0.9.1"
+          tar xzf /tmp/src.tar.gz
+          mv starling-0.9.1 starling
+          cd starling
+          git init -q .
+          git apply --verbose "$GITHUB_WORKSPACE/hanhua-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/hanhua-ui-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/jei-zh-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/mods-seed.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/bugfix-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/mods-shipped-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/mods-built-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/mods-merge-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/mods-targets-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/mods-tool-091.patch"
+          mkdir -p mods
+          cp "$GITHUB_WORKSPACE"/mods-0.9.1/*.smod mods/
+          git add -A
+          git -c user.email=ci@starling.local -c user.name=starling-ci commit -qm "0.9.1 zh + mods + vehicle fixes"
+          echo "SUNRISE_ANDROID_KEYSTORE=/tmp/kit/starling.keystore" >> $GITHUB_ENV
+          echo "SUNRISE_ANDROID_KEY_ALIAS=starling" >> $GITHUB_ENV
+          echo "SUNRISE_ANDROID_STORE_PASSWORD=starling123" >> $GITHUB_ENV
+          echo "SUNRISE_ANDROID_KEY_PASSWORD=starling123" >> $GITHUB_ENV
+          python3 -c "import json;a=json.load(open('crates/starling-platform/assets/lang/zh_cn.json'));b=json.load(open('crates/sunrise-client/assets/sunrise/lang/zh_cn.json'));c=json.load(open('extras/mods/jei/assets/jei/lang/zh_cn.json'));print('Starling',len(a),'Sunrise',len(b),'JEI',len(c))"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: sdk
+        run: |
+          set -e
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
+      - name: rust
+        working-directory: starling
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: starling
+      - name: the unstaged source and the staged game
+        if: inputs.staged
+        working-directory: starling
+        run: |
+          set -ex
+          staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
+          rsync -a --delete --exclude .git --exclude target "$staged/" ./
+          ls functions.json internals.json loops.json
+          echo "SUNRISE_UNSTAGED_SOURCE=$RUNNER_TEMP/staging/stage-in" >> $GITHUB_ENV
+      - name: inspect the function index
+        if: inputs.diag
+        working-directory: starling
+        run: |
+          python3 - <<'PY'
+          import json
+          doc = json.load(open("functions.json"))
+          print("DOC SECTIONS:", {k: (type(v).__name__, len(v) if hasattr(v,"__len__") else None) for k, v in doc.items()})
+          text = json.dumps(doc)
+          i = text.find("draw_options")
+          print("CONTEXT:", text[max(0,i-400):i+300])
+          fn = doc.get("functions") or {}
+          print("function keys:", len(fn))
+          import re
+          ks = [k for k in fn if "options" in k or "draw_options" in k]
+          print("options-like keys:", ks[:10])
+          for sec in doc:
+              v = doc[sec]
+              if isinstance(v, dict):
+                  hits = [k for k in v if "draw_options" in k]
+                  if hits:
+                      print("SECTION", sec, "has", len(hits), "e.g.", hits[:3], "value:", json.dumps(v[hits[0]])[:300])
+          for k in ("draw_options","options_drag","tick_frame_visuals","native_client_tick_post","native_render_frame_pre","turn_player"):
+              print(k, "in functions:", any(k in key for key in fn), "raw:", k in text)
+          PY
+      - name: prepare the mod API as dylibs
+        if: ${{ !inputs.diag }}
+        working-directory: starling
+        run: RUSTFLAGS="-C prefer-dynamic" python3 tools/android_native_sdk.py prepare
+      - name: the patch tool (the mixin mods' helper), without prefer-dynamic
+        if: ${{ !inputs.diag }}
+        working-directory: starling
+        run: |
+          set -e
+          cargo build --release -q -p sunrise-native-build --bin sunrise-android-patch
+          echo "SUNRISE_ANDROID_PATCH=$PWD/target/release/sunrise-android-patch" >> $GITHUB_ENV
+          ls -l target/release/sunrise-android-patch
+      - name: compile the mods
+        if: ${{ !inputs.diag }}
+        working-directory: starling
+        env:
+          MODS: ${{ inputs.mods }}
+        run: |
+          set -e
+          packages=()
+          for id in $MODS; do
+            if [ -f "mods-0.9.1/$id.smod" ]; then packages+=("mods-0.9.1/$id.smod"); else packages+=("mods/$id.smod"); fi
+          done
+          echo "mods: ${packages[*]}"
+          RUSTFLAGS="-C prefer-dynamic" python3 tools/android_native_sdk.py mods native-libs "${packages[@]}" --profile fast
+          ls -la native-libs
+          cat native-libs/native-mods.json
+      - name: build
+        if: ${{ !inputs.diag && !inputs.patch_only }}
+        working-directory: starling
+        env:
+          RUSTFLAGS: -C prefer-dynamic
+          # The release this source tree is: the store's builds.json lists it, so the store serves
+          # libraries for this APK and its Compile works.
+          SUNRISE_ANDROID_BUILD_COMMIT: 8eb271b31629aa7941618596b70ca93fc576fcb5
+        run: |
+          set -e
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile fast
+          ls -l target/android/*.apk
+          unzip -l target/android/starling-*.apk | grep -c "assets/native-libs" || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.diag && !inputs.patch_only }}
+        with:
+          name: apk-mods-091
+          path: starling/target/android/starling-*.apk
+          if-no-files-found: error
+          retention-days: 30

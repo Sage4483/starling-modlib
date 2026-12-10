@@ -1,0 +1,280 @@
+diff --git a/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs b/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs
+index 93f1d76b..51b3b0db 100644
+--- a/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs
++++ b/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs
+@@ -12,7 +12,7 @@ pub(in crate::game) mod save_lending;
+ pub use super::{InteractTarget, Keys};
+ pub use std::sync::Arc;
+ pub use sunrise_core::{
+-    geometry::{Aabb, Vec3},
++    geometry::{Aabb, Direction, Vec3},
+     random::LegacyRandom,
+ };
+ #[allow(unused_imports)]
+@@ -965,7 +965,10 @@ pub trait CartDismountGameExt<'g>: crate::game::SideGame<'g> {
+                 let below = self.res.facts().get(self.world.block(x, y - 1, z));
+                 let here = self.res.facts().get(self.world.block(x, y, z));
+                 let head = self.res.facts().get(self.world.block(x, y + 1, z));
+-                if (below.full_collision || below.legacy_solid)
++                // A sturdy top face (`isFaceSturdy(UP)`) is what vanilla asks
++                // of a dismount floor: a top slab has one, a bottom slab and a
++                // fence do not, a full cube does.
++                if below.sturdy_full & (1u8 << Direction::Up as u8) != 0
+                     && !here.full_collision
+                     && !head.full_collision
+                     && here.fluid == Fluid::None
+diff --git a/crates/sunrise-gameplay/src/game/entities/boat_passengers.rs b/crates/sunrise-gameplay/src/game/entities/boat_passengers.rs
+index 979beec1..e5940b6f 100644
+--- a/crates/sunrise-gameplay/src/game/entities/boat_passengers.rs
++++ b/crates/sunrise-gameplay/src/game/entities/boat_passengers.rs
+@@ -388,8 +388,9 @@ impl crate::game::ServerGame<'_> {
+         let mut count = self.seated_passenger_count(id);
+         // getControllingPassenger is a player: one rides it (players sit first).
+         let pick_up = self.boat_players(id) == 0;
+-        // canAddPassenger, which startRiding asks after the checks below.
+-        let room = !self.common.entities.boats[i].under_water();
++        // A boat under water still takes a mob: only a player's boarding asks
++        // it be dry, and the next tick's `AbstractBoat.tick` lets the mob out
++        // (`boat_block_hazard_tick`'s tick neighbour, the submerged eject).
+         // The mobs near the two boxes: the teams are only worked out when something
+         // touches the boat.
+         let mut near = Vec::new();
+@@ -465,11 +466,11 @@ impl crate::game::ServerGame<'_> {
+                     );
+                 if boards {
+                     // startRiding fails quietly (no push) while the mob's
+-                    // boarding cooldown runs (Entity.canRide) or the boat
+-                    // is under water, or when a mod cancels it
+-                    // (EntityMountEvent).
++                    // boarding cooldown runs (Entity.canRide), or when a mod
++                    // cancels it (EntityMountEvent); a submerged boat is not a
++                    // refusal, its tick lets the mob out again.
+                     let ready = m.extra.boarding_cooldown <= 0 && species_can_ride(m.species());
+-                    if room && ready && self.native_mob_may_ride(mob, id, true) {
++                    if ready && self.native_mob_may_ride(mob, id, true) {
+                         // The listener had the game in its hands: find the
+                         // boat again by id (it is gone: this boat's pass
+                         // ends), count its passengers again, and board the
+diff --git a/crates/sunrise-gameplay/src/game/entities/boats/mod.rs b/crates/sunrise-gameplay/src/game/entities/boats/mod.rs
+index fa74ac5e..78a4028b 100644
+--- a/crates/sunrise-gameplay/src/game/entities/boats/mod.rs
++++ b/crates/sunrise-gameplay/src/game/entities/boats/mod.rs
+@@ -9,7 +9,7 @@ use crate::game::server_side::lan_entities::commit_next_entity_id;
+ use std::sync::Arc;
+ use sunrise_core::nbt::Tag;
+ use sunrise_core::{
+-    geometry::{Aabb, Vec3},
++    geometry::{Aabb, Direction, Vec3},
+     position::BlockPos,
+     random::RandomSource,
+ };
+@@ -17,6 +17,7 @@ use sunrise_gameplay_common::game::boats_common::{
+     BUBBLE_DOWN_EVENT, BUBBLE_TIME, BUBBLE_UP_EVENT, Boat, WIDTH, reached_cells,
+ };
+ use sunrise_items::{blocks::Fluid, items::ItemStack};
++use sunrise_level::collisions::SceneCollisions;
+ use sunrise_sim::motion::RiddenBoat;
+ 
+ /// The snowflake `PowderSnowBlock.entityInside` sends for an entity whose known movement is
+@@ -215,6 +216,18 @@ impl crate::game::ServerGame<'_> {
+         if self.boat_fire_passes(i) {
+             return;
+         }
++        // `Entity.checkInsideBlocks`: a cactus pricks the boat's hull and a
++        // lava cauldron's contents burn it; neither is a fluid that
++        // `boat_lava_tick`'s `isInLava` can see.
++        if self.boat_block_hazard_tick(i) {
++            return;
++        }
++        // `AbstractBoat.tick`: a boat under water lets its mobs out, a mob
++        // does not stay aboard a submerged boat (a player boards through the
++        // client, and `interact_boat` refuses a submerged one).
++        if self.common.entities.boats[i].under_water() {
++            self.eject_boat_mobs(i);
++        }
+         self.boat_powder_snow_snowflakes(i);
+         // `AbstractBoat.tick` counts submersion on the server even when
+         // its controlling client owns the boat's movement. Its
+@@ -540,6 +553,61 @@ impl crate::game::ServerGame<'_> {
+         !self.native_nonliving_invulnerable(id, &kind, source, invulnerable)
+             && self.hurt_boat(i, damage, false)
+     }
++    /// `CactusBlock.entityInside` and `LavaCauldronBlock.entityInside` for a
++    /// boat: a cactus does 1.0 a tick, a lava cauldron 4.0 (`lavaHurt`). True
++    /// when the damage broke the boat (fire damage halves a vehicle's wear, as
++    /// `VehicleEntity.hurtServer` does).
++    pub(in crate::game::server_side) fn boat_block_hazard_tick(&mut self, i: usize) -> bool {
++        let bounds = self.common.entities.boats[i].bounds();
++        if self.cactus_contact(bounds) && self.burn_boat(i, 1.0, "minecraft:cactus") {
++            return true;
++        }
++        let bounds = self.common.entities.boats[i].bounds();
++        self.lava_cauldron_contact(bounds) && self.burn_boat(i, 4.0, "minecraft:lava")
++    }
++    /// `CactusBlock.entityInside`: the deflated box touches a cactus block.
++    pub(in crate::game::server_side) fn cactus_contact(&self, bb: Aabb) -> bool {
++        let b = bb.deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
++        reached_cells(b, |_| true).into_iter().any(|p| {
++            &*self
++                .common
++                .res
++                .facts()
++                .get(self.common.world.block(p[0], p[1], p[2]))
++                .name
++                == "minecraft:cactus"
++        })
++    }
++    /// `LavaCauldronBlock.getEntityInsideCollisionShape`: the cauldron's
++    /// contents (12 pixels wide, from 4 to 15 pixels high) inside a
++    /// lave-filled cauldron, against the deflated box.
++    pub(in crate::game::server_side) fn lava_cauldron_contact(&self, bb: Aabb) -> bool {
++        let b = bb.deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
++        let (lo, hi) = (b.min_position(), b.max_position());
++        for p in reached_cells(b, |_| true) {
++            if &*self
++                .common
++                .res
++                .facts()
++                .get(self.common.world.block(p[0], p[1], p[2]))
++                .name
++                != "minecraft:lava_cauldron"
++            {
++                continue;
++            }
++            let (ix, iy, iz) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
++            if lo.x < ix + 14.0 / 16.0
++                && hi.x > ix + 2.0 / 16.0
++                && lo.y < iy + 15.0 / 16.0
++                && hi.y > iy + 4.0 / 16.0
++                && lo.z < iz + 14.0 / 16.0
++                && hi.z > iz + 2.0 / 16.0
++            {
++                return true;
++            }
++        }
++        false
++    }
+     /// `PowderSnowBlock.entityInside`'s `ServerLevel.sendParticles`: a boat that moved
+     /// horizontally in powder snow throws snowflakes the players around see. `AbstractBoat.tick`
+     /// calls `applyEffectsFromBlocks` twice.
+@@ -665,25 +733,37 @@ impl crate::game::ServerGame<'_> {
+         );
+         let (x, z) = (b.core.position.x + escape.x, b.core.position.z + escape.z);
+         let top = b.bounds().max_position().y;
+-        let (bx, by, bz) = (x.floor() as i32, top.floor() as i32, z.floor() as i32);
+-        let below = self
+-            .common
+-            .res
+-            .facts()
+-            .get(self.common.world.block(bx, by - 1, bz));
+-        let here = self
+-            .common
+-            .res
+-            .facts()
+-            .get(self.common.world.block(bx, by, bz));
+-        if below.fluid != Fluid::Water
+-            && !here.full_collision
+-            && (below.full_collision || below.legacy_solid)
+-        {
+-            Vec3::new(x, f64::from(by), z)
+-        } else {
+-            Vec3::new(b.core.position.x, top, b.core.position.z)
++        let (bx, mid, bz) = (x.floor() as i32, top.floor() as i32, z.floor() as i32);
++        // The boat's own level comes first, then one below: a floor one block
++        // up is the slab *above* the one the boat is level with, so it is only
++        // taken when nothing lower offers a surface.
++        let half = width / 2.0;
++        for by in [mid, mid - 1, mid + 1] {
++            let below = self
++                .common
++                .res
++                .facts()
++                .get(self.common.world.block(bx, by - 1, bz));
++            // A top slab has a sturdy up face, a bottom slab and a fence do not.
++            if below.sturdy_full & (1u8 << Direction::Up as u8) == 0 {
++                continue;
++            }
++            // The passenger must fit: a bottom slab in the cell above the floor
++            // leaves no room however sturdy the floor is.
++            let mut scene = SceneCollisions {
++                world: &self.common.world,
++                binding: self.common.collision,
++                subject: None,
++            };
++            let feet = Aabb::new(
++                Vec3::new(x - half, f64::from(by), z - half),
++                Vec3::new(x + half, f64::from(by) + 1.0, z + half),
++            );
++            if scene.unobstructed(feet).unwrap_or(false) {
++                return Vec3::new(x, f64::from(by), z);
++            }
+         }
++        Vec3::new(b.core.position.x, top, b.core.position.z)
+     }
+     /// `Entity.setYRot` on a boat just made (its old rotation moves with it).
+     pub(in crate::game::server_side) fn set_boat_yaw(&mut self, id: u32, yaw: f32) {
+diff --git a/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs b/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs
+index d760f787..de9fc7e9 100644
+--- a/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs
++++ b/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs
+@@ -27,6 +27,7 @@ use sunrise_gameplay_common::game::minecarts::player_cart_seat;
+ use sunrise_gameplay_common::game::minecarts::push_along;
+ use sunrise_gameplay_common::game::minecarts::takes_push_from_cart;
+ use sunrise_gameplay_common::game::minecarts::tnt_ignites_by_collision;
++use sunrise_gameplay_common::game::boats_common::reached_cells;
+ use sunrise_gameplay_common::game::{
+     api_values::TryIntoApi, cart_rails::dispatch_cart_rail_direction,
+     native_level_signals::ReadLevel,
+@@ -475,6 +476,42 @@ impl crate::game::ServerGame<'_> {
+             self.lava_hurt_sound([p.x, p.y, p.z]);
+         }
+     }
++    /// `Entity.checkInsideBlocks`' fire, cactus and lava-cauldron contacts for a
++    /// cart. `BaseFireBlock.entityInside` hurts what touches it (soul fire
++    /// 2.0), `CactusBlock.entityInside` 1.0 a tick and `LavaCauldronBlock` 4.0;
++    /// a cart has no `baseTick` to spend the fire `lavaIgnite` lights it with,
++    /// but the block's own hurt still lands every tick, as it does for items.
++    /// A cauldron's lava is no fluid state, so `cart_lava_tick` never sees it.
++    pub(in crate::game::server_side) fn cart_block_hazard_tick(&mut self, id: u32, slot: usize) {
++        let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
++            return;
++        };
++        let bounds = self.common.entities.carts[i].bounds();
++        // The deepest fire in reach wins, as for items.
++        let mut fire = 0.0f32;
++        for p in reached_cells(bounds.deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5)), |_| true) {
++            fire = fire.max(self.fire_damage_at(p).unwrap_or(0.0));
++        }
++        let cactus = self.cactus_contact(bounds);
++        let cauldron = self.lava_cauldron_contact(bounds);
++        if fire > 0.0 {
++            self.cart_hazard_hit(id, slot, fire, true);
++        }
++        if cactus {
++            self.cart_hazard_hit(id, slot, 1.0, false);
++        }
++        if cauldron {
++            self.cart_hazard_hit(id, slot, 4.0, true);
++        }
++    }
++    /// One hazard's hurt, looked up afresh: the one before it may have broken
++    /// the cart and moved the ones behind it.
++    fn cart_hazard_hit(&mut self, id: u32, slot: usize, damage: f32, fire: bool) {
++        let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
++            return;
++        };
++        self.hurt_cart(i, damage, false, fire, CartHit::default());
++    }
+     /// `AbstractMinecart.getMaxSpeed`: the behavior's, which a furnace
+     /// minecart cuts (`MinecartFurnace.getMaxSpeed`).
+     pub(in crate::game::server_side) fn cart_max_speed(&self, c: &Minecart) -> f64 {
+@@ -1830,6 +1867,9 @@ impl crate::game::ServerGame<'_> {
+                 let p = self.common.entities.carts[i].core.position;
+                 if ticking(p.x.floor() as i32, p.z.floor() as i32) {
+                     self.cart_lava_tick(id, i);
++                    // `Entity.checkInsideBlocks` is for every entity: a cart
++                    // burns in fire and is pricked by a cactus whatever its kind.
++                    self.cart_block_hazard_tick(id, i);
+                 }
+             }
+         }

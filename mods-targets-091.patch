@@ -1,0 +1,92 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/native_client_input.rs b/crates/sunrise-client-gameplay/src/game/interface/native_client_input.rs
+index 397b3828..d7009407 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/native_client_input.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/native_client_input.rs
+@@ -223,6 +223,7 @@ impl ClientGame<'_> {
+     }
+ 
+     /// `ClientViewClientHost::turn_player` (`Entity.turn`).
++    #[sunrise_mod_api_macros::replaceable]
+     pub fn turn_player(&mut self, dx: f64, dy: f64) -> bool {
+         if !self.common.options.execution_role.is_client()
+             || self.native_session().is_none()
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/options.rs b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+index 719d0b2a..e94d636f 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -337,6 +337,7 @@ impl crate::game::ClientGame<'_> {
+                 super::packs::pack_configs(&self.common.vanilla_root());
+         }
+     }
++    #[sunrise_mod_api_macros::replaceable]
+     pub(in crate::game::client_side) fn draw_options(
+         &mut self,
+         batch: &mut HudBatch,
+@@ -428,6 +429,7 @@ impl crate::game::ClientGame<'_> {
+             _ => {}
+         }
+     }
++    #[sunrise_mod_api_macros::replaceable]
+     pub(in crate::game::client_side) fn options_mouse(
+         &mut self,
+         pressed: bool,
+@@ -465,6 +467,7 @@ impl crate::game::ClientGame<'_> {
+         self.handle_option_events(events)?;
+         Ok(handled)
+     }
++    #[sunrise_mod_api_macros::replaceable]
+     pub(in crate::game::client_side) fn options_drag(&mut self) -> Result<bool> {
+         let size = self.gui_size();
+         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
+@@ -483,6 +486,7 @@ impl crate::game::ClientGame<'_> {
+         self.handle_option_events(events)?;
+         Ok(handled)
+     }
++    #[sunrise_mod_api_macros::replaceable]
+     pub(in crate::game::client_side) fn options_key(
+         &mut self,
+         key: KeyCode,
+@@ -541,6 +545,7 @@ impl crate::game::ClientGame<'_> {
+     /// The wheel on the options. A finger's scroll (`finger`) only scrolls: a list moved by a
+     /// finger that landed on a cycle button must not cycle it at each step, as a mouse wheel over it
+     /// does (`CycleButton.mouseScrolled`).
++    #[sunrise_mod_api_macros::replaceable]
+     pub(in crate::game::client_side) fn options_scroll(
+         &mut self,
+         amount: f32,
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
+index bf3642fd..8bf27e82 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
+@@ -715,6 +715,7 @@ impl crate::game::ClientGame<'_> {
+     /// What `Minecraft` ticks outside the level's own tick: `GameRenderer.tick` runs the light
+     /// flicker whenever the game is not paused, frozen or not, while `TextureManager.tick`
+     /// needs the level running normally. `SUNRISE_STILL` keeps both with the world.
++    #[sunrise_mod_api_macros::replaceable]
+     pub(in crate::game::client_side) fn tick_frame_visuals(&mut self, running: bool) {
+         if running || !self.common.clock.still() {
+             self.client.fog.tick_flicker();
+diff --git a/crates/sunrise-client-gameplay/src/game/native_hooks/client_tick_post.rs b/crates/sunrise-client-gameplay/src/game/native_hooks/client_tick_post.rs
+index 441a4f20..dec55c3a 100644
+--- a/crates/sunrise-client-gameplay/src/game/native_hooks/client_tick_post.rs
++++ b/crates/sunrise-client-gameplay/src/game/native_hooks/client_tick_post.rs
+@@ -2,6 +2,7 @@
+ #[cfg(feature = "client")]
+ impl crate::game::ClientGame<'_> {
+     /// Once a client tick, after the window's tick ran (`ClientTickEvent.Post`).
++    #[sunrise_mod_api_macros::replaceable]
+     pub fn native_client_tick_post(&mut self) {
+         self.fire_client_tick_post();
+     }
+diff --git a/crates/sunrise-client-gameplay/src/game/native_hooks/render_frame_pre.rs b/crates/sunrise-client-gameplay/src/game/native_hooks/render_frame_pre.rs
+index 9753b662..1ae5d46a 100644
+--- a/crates/sunrise-client-gameplay/src/game/native_hooks/render_frame_pre.rs
++++ b/crates/sunrise-client-gameplay/src/game/native_hooks/render_frame_pre.rs
+@@ -13,6 +13,7 @@ impl crate::game::ClientGame<'_> {
+ 
+     /// Once a frame, in a world or not, after Sunrise's extras and just
+     /// before the frame is rendered (`RenderFrameEvent.Pre`).
++    #[sunrise_mod_api_macros::replaceable]
+     pub fn native_render_frame_pre(
+         &mut self,
+         elapsed: Duration,

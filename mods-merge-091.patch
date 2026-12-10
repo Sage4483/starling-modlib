@@ -1,0 +1,92 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
+index 66538118..cb8a7c59 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
+@@ -925,6 +925,49 @@ fn compile_from_store(
+     Ok(FromStore::Built)
+ }
+ 
++/// The libraries already in [`NATIVE_LIBS`] that this Compile didn't make: the ones an APK brings
++/// with it, each row naming its mod. A Compile of a new mod keeps them.
++fn kept_beside_built(built: &[store::Library]) -> Vec<serde_json::Value> {
++    let Ok(text) = std::fs::read_to_string(native_libs().join(store::RECORD)) else {
++        return Vec::new();
++    };
++    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
++        return Vec::new();
++    };
++    let mut built_ids = std::collections::BTreeSet::new();
++    for library in built {
++        for id in library.held() {
++            built_ids.insert(id.to_owned());
++        }
++    }
++    value["libraries"]
++        .as_array()
++        .into_iter()
++        .flatten()
++        .filter(|row| {
++            row["mod"]
++                .as_str()
++                .is_some_and(|id| !built_ids.contains(id))
++        })
++        .cloned()
++        .collect()
++}
++
++/// `from` copied to `to`, its folders with it.
++fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
++    std::fs::create_dir_all(to)?;
++    for entry in std::fs::read_dir(from)? {
++        let entry = entry?;
++        let target = to.join(entry.file_name());
++        if entry.file_type()?.is_dir() {
++            copy_tree(&entry.path(), &target)?;
++        } else {
++            std::fs::copy(entry.path(), &target)?;
++        }
++    }
++    Ok(())
++}
++
+ /// [`NATIVE_LIBS`] made again with `libraries` (each in [`STORE_LIBS`]) and the packages of the
+ /// mods `wanted` (each `.smod` unpacked), whole or not at all: made beside it, then put in its
+ /// place. The game opens it at its next start; one that runs now keeps the libraries it opened.
+@@ -942,6 +985,23 @@ fn put_native_libs(
+     std::fs::create_dir_all(next.join(PACKAGES)).map_err(io(&next))?;
+     let cache = dir().join(STORE_LIBS);
+     let mut mods: Vec<serde_json::Value> = Vec::new();
++    // What this Compile didn't make stays: the libraries this APK brings with it, and their
++    // packages. A player who compiles one more mod keeps the game's own.
++    let kept = kept_beside_built(libraries);
++    for row in &kept {
++        let (Some(file), Some(id)) = (row["file"].as_str(), row["mod"].as_str()) else {
++            continue;
++        };
++        let from = folder.join(file);
++        let to = next.join(file);
++        if from.is_file() && std::fs::hard_link(&from, &to).is_err() {
++            std::fs::copy(&from, &to).map_err(io(&to))?;
++        }
++        let package = folder.join(PACKAGES).join(id);
++        if package.is_dir() {
++            copy_tree(&package, &next.join(PACKAGES).join(id)).map_err(io(&package))?;
++        }
++    }
+     for library in libraries {
+         let to = next.join(&library.library);
+         // A real file, never a link: the loader refuses links.
+@@ -979,7 +1039,12 @@ fn put_native_libs(
+             }
+         }
+     }
+-    std::fs::write(next.join(store::RECORD), store::record(libraries)).map_err(io(&next))?;
++    let mut record: serde_json::Value =
++        serde_json::from_str(&store::record(libraries)).map_err(|e| e.to_string())?;
++    if let Some(rows) = record["libraries"].as_array_mut() {
++        rows.extend(kept);
++    }
++    std::fs::write(next.join(store::RECORD), record.to_string()).map_err(io(&next))?;
+     let about = serde_json::json!({"mods": mods, "build": own_build()});
+     std::fs::write(next.join("build.json"), about.to_string()).map_err(io(&next))?;
+     // What it was made from, when it holds every mod on: a mod replaced under the same id makes
