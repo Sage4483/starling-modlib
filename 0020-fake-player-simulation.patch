@@ -1,0 +1,118 @@
+--- a/crates/horizon-client/src/lan/hub.rs
++++ b/crates/horizon-client/src/lan/hub.rs
+@@ -913,7 +913,7 @@
+             packet,
+             self.guests
+                 .simulation_iter()
+-                .filter(|g| g.participates_online() && (g.placed || g.held)),
++                .filter(|g| g.simulated_body() && (g.placed || g.held)),
+         );
+     }
+     fn broadcast_to<'g>(&self, packet: &C, guests: impl IntoIterator<Item = &'g Guest>) {
+@@ -1033,9 +1033,15 @@
+             .filter(|g| g.participates_online())
+             .count()
+     }
+-    /// Whether an online guest is placed in the level in place (`config.dimension`).
++    /// Whether a guest's body is in the level in place (`config.dimension`): an online
++    /// player placed there, or a fake player a mod made (`Host::fake_player`), which is
++    /// placed there too but has no client. Its body is simulated and synced all the same:
++    /// otherwise a mod's bot is a name in the chat and a body that never moves, never
++    /// swings, never picks anything up.
+     pub fn here(&self, g: &Guest) -> bool {
+-        g.placed_in(&self.config.dimension)
++        (g.participates_online() || g.is_fake())
++            && g.placed
++            && g.dimension == self.config.dimension
+     }
+     /// How many passes the level in place's entity tracking has run (None before its first).
+     pub fn tracking_ticks(&self) -> Option<u32> {
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -636,6 +636,13 @@
+     pub fn participates_in_player_simulation(&self) -> bool {
+         self.kind == GuestKind::Network
+     }
++    /// Whether the guest's body is simulated like a player's: ticked, moved, swung, hurt and
++    /// targeted by mobs. A real online player, and a fake one a mod made (`Host::fake_player`),
++    /// which has no client but a body in the level all the same. Saving, advancement records
++    /// and anything that needs a client stay a real player's only.
++    pub fn simulated_body(&self) -> bool {
++        self.kind == GuestKind::Network || self.kind == GuestKind::Fake
++    }
+     /// A connectionless player a mod made (`Host::fake_player`): what `PlayerRef::is_fake`
+     /// answers, and what may `perform_action`.
+     pub fn is_fake(&self) -> bool {
+--- a/crates/horizon-client/src/game/network/lan_actions/interaction.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/interaction.rs
+@@ -655,7 +655,7 @@
+             // The mob now answers to this guest (game/network/lan_mobs.rs).
+             if let Ok(id) = u32::try_from(id)
+                 && let Some(host) = self.lan.as_mut()
+-                && host.hub.guests[gi].participates_in_player_simulation()
++                && host.hub.guests[gi].simulated_body()
+             {
+                 host.mob_players.insert(id, conn);
+             }
+@@ -696,7 +696,7 @@
+         let Some(host) = self.lan.as_mut() else {
+             return Err(ActionRefused::Stale);
+         };
+-        if host.hub.guests[gi].participates_in_player_simulation()
++        if host.hub.guests[gi].simulated_body()
+             && let Ok(id) = u32::try_from(id)
+         {
+             host.mob_players.insert(id, conn);
+--- a/crates/horizon-client/src/game/world/levels.rs
++++ b/crates/horizon-client/src/game/world/levels.rs
+@@ -1428,7 +1428,7 @@
+                         .get(d)
+                         .is_some_and(|p| held(&p.streaming))
+                 };
+-                guests.iter().any(|g| g.dimension == d.id() && g.participates_in_player_simulation())
++                guests.iter().any(|g| g.dimension == d.id() && g.simulated_body())
+                     // A viewer count not yet told to 0 (`tick_mod_container_viewers`).
+                     || self.mod_container_viewers.keys().any(|(k, _)| *k == d.id())
+                     || self.player_bed_levels().any(|b| b == *d)
+--- a/crates/horizon-client/src/game/modding/native_entity_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_entity_refs.rs
+@@ -274,7 +274,7 @@
+                 .map(|(hook, _)| hook.id()),
+         );
+         for guest in self.lan.iter().flat_map(|h| &h.hub.guests) {
+-            if !guest.participates_in_player_simulation()
++            if !guest.simulated_body()
+                 || !guest.placed
+                 || guest.dimension != level.dimension_id()
+             {
+--- a/crates/horizon-client/src/lan/guest_list.rs
++++ b/crates/horizon-client/src/lan/guest_list.rs
+@@ -266,7 +266,7 @@
+         self.identities
+             .entry((guest.uuid, guest.entity_id as u32))
+             .or_insert(index);
+-        if guest.participates_in_player_simulation() {
++        if guest.simulated_body() {
+             self.simulation.push(index);
+         }
+         self.rows.push(guest);
+@@ -334,7 +334,7 @@
+         self.connections.clear();
+         self.identities.clear();
+         for (index, guest) in self.rows.iter().enumerate() {
+-            if guest.participates_in_player_simulation() {
++            if guest.simulated_body() {
+                 self.simulation.push(index);
+             }
+             self.connections.entry(guest.conn).or_insert(index);
+--- a/crates/horizon-client/src/game/network/lan_actions/tick.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/tick.rs
+@@ -26,7 +26,7 @@
+         // players whose client has not loaded yet, not to the server clock.
+         if let Some(host) = self.lan.as_mut() {
+             for g in &host.hub.guests {
+-                if g.participates_in_player_simulation()
++                if g.simulated_body()
+                     && host.hub.here(g)
+                     && !self.server_trips.iter().any(|t| t.is(g.conn))
+                 {
