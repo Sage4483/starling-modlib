@@ -1,6 +1,6 @@
---- a/crates/sunrise-mod-api-gen/src/functions.rs
-+++ b/crates/sunrise-mod-api-gen/src/functions.rs
-@@ -552,8 +552,11 @@
+--- a/crates/sunrise-mod-api-gen/src/functions.rs	2026-12-10 17:56:06.879077691 +0800
++++ b/crates/sunrise-mod-api-gen/src/functions.rs	2026-12-10 17:56:06.908077832 +0800
+@@ -552,8 +552,36 @@
              });
          }
      }
@@ -11,10 +11,35 @@
 +    let mut aliases = Vec::new();
 +    let pick_t0 = std::time::Instant::now();
 +    let mut pick_seen = 0usize;
++    // Which candidate is being analysed right now. A pathological function can take minutes (one
++    // test body took 40s), so a watchdog thread reports whatever it is stuck on: without it the
++    // log simply stops and the job looks hung with no clue which function is to blame.
++    static CURRENT: std::sync::OnceLock<std::sync::Mutex<String>> = std::sync::OnceLock::new();
++    let current = CURRENT.get_or_init(|| std::sync::Mutex::new(String::new()));
++    std::thread::spawn(|| {
++        let mut last = String::new();
++        let mut since = std::time::Instant::now();
++        loop {
++            std::thread::sleep(std::time::Duration::from_secs(15));
++            let now = match CURRENT.get() {
++                Some(lock) => lock.lock().map(|g| g.clone()).unwrap_or_default(),
++                None => String::new(),
++            };
++            if now != last {
++                last = now;
++                since = std::time::Instant::now();
++            } else if !last.is_empty() && since.elapsed().as_secs() >= 45 {
++                eprintln!(
++                    "functions: still on `{last}` after {}s",
++                    since.elapsed().as_secs()
++                );
++            }
++        }
++    });
      let files: Vec<(String, String, PathBuf)> = index
          .crates
          .values()
-@@ -567,6 +570,14 @@
+@@ -567,6 +595,14 @@
          .collect();
      for (module, relative, path) in files {
          let prefix = format!("{module}::");
@@ -29,7 +54,7 @@
          if only.is_some_and(|only| !only.iter().any(|key| key.starts_with(&prefix))) {
              continue;
          }
-@@ -583,10 +594,21 @@
+@@ -583,10 +619,28 @@
              lines: &lines,
          };
          let krate = module.split("::").next().unwrap_or_default();
@@ -40,6 +65,13 @@
 -    for (key, mut found) in candidates {
 +        for (key, mut found) in candidates {
 +        pick_seen += 1;
++        if let Ok(mut g) = current.lock() {
++            g.clear();
++            g.push_str(&key);
++        }
++        if pick_seen > 12000 && pick_seen % 50 == 0 {
++            eprintln!("functions: {pick_seen} `{key}`");
++        }
 +        if pick_seen % 250 == 0 {
 +            eprintln!(
 +                "functions: {pick_seen} candidates inspected, {} kept, {}s",
@@ -54,7 +86,7 @@
          let krate = key.split("::").next().unwrap_or_default();
          if only.is_some_and(|only| !only.contains(&key))
              || (layout.domain(krate).is_none() && !marked.contains(&key))
-@@ -635,6 +657,7 @@
+@@ -635,6 +689,7 @@
                  );
              }
          }
