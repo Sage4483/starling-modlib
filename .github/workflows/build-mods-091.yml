@@ -36,9 +36,9 @@ jobs:
         run: |
           set -e
           where=/mnt
-          size=6G
+          size=10G
           avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
-          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=6G; fi
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=8G; fi
           sudo swapoff -a || true
           sudo fallocate -l "$size" "$where/release.swap"
           sudo chmod 600 "$where/release.swap"
