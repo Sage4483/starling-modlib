@@ -1,0 +1,51 @@
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -630,16 +630,22 @@
+         true
+     }
+ 
++    /// Whether the guest is one of the level's players as the game counts them: a real
++    /// connection, or a fake player a mod made (`Host::fake_player`), which has no socket
++    /// (`PlayerSender::disabled`, so nothing is written and nothing times out) but is a
++    /// player all the same — the player list, its chunks kept loaded, the mob spawner
++    /// counting it, pressure plates and tripwire feeling its box.
+     pub fn participates_online(&self) -> bool {
+-        self.kind == GuestKind::Network
++        self.kind == GuestKind::Network || self.kind == GuestKind::Fake
+     }
++    /// Whether the guest is a player whose records are saved: a real connection only. A fake
++    /// player's inventory, advancements and statistics are the mod's business, not the
++    /// world's, and a file for it would outlive the bot.
+     pub fn participates_in_player_simulation(&self) -> bool {
+         self.kind == GuestKind::Network
+     }
+     /// Whether the guest's body is simulated like a player's: ticked, moved, swung, hurt and
+-    /// targeted by mobs. A real online player, and a fake one a mod made (`Host::fake_player`),
+-    /// which has no client but a body in the level all the same. Saving, advancement records
+-    /// and anything that needs a client stay a real player's only.
++    /// targeted by mobs.
+     pub fn simulated_body(&self) -> bool {
+         self.kind == GuestKind::Network || self.kind == GuestKind::Fake
+     }
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -7453,7 +7453,7 @@
+                     .iter()
+                     .filter(|g| {
+                         g.placed
+-                            && g.participates_in_player_simulation()
++                            && g.simulated_body()
+                             && g.loaded
+                             && !g.dead
+                             && g.health > 0.0
+--- a/crates/horizon-client/src/game/network/lan_actions/shared.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/shared.rs
+@@ -329,7 +329,7 @@
+     BuildingPlayer {
+         conn: Some(g.conn),
+         dimension: Dim::from_id(&g.dimension),
+-        bounds: (g.participates_in_player_simulation()
++        bounds: (g.simulated_body()
+             && g.placed
+             && g.loaded
+             && !g.dead
