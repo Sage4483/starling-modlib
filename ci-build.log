@@ -1,2 +1,12 @@
 
 === start Thu Dec 10 03:25:17 UTC 2026
+
+=== log channel: 091a6d8 -> branch ci-log
+
+=== java 25
+openjdk version "25.0.5.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)
+
+=== android cmdline-tools
+
+=== android packages (build-tools 35, platform 36, ndk 28.2)
