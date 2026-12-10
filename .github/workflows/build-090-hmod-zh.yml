@@ -114,9 +114,13 @@ jobs:
           # (0018) a guest turn in flight no longer refuses a fake player: in singleplayer
           # the host's own turn keeps a swap entry for most of a session.
           git apply --verbose -p1 ../0018-fake-player-in-flight-turn.patch
+          # (0019) a fake player's body reaches the clients: the tracking pass counts a
+          # placed fake as one of the level's bodies, and its profile goes to the list
+          # first, or `ClientPacketListener` drops the entity it does not know.
+          git apply --verbose -p1 ../0019-fake-player-body.patch
           # Replaces the sandbox build already on the phone rather than being refused as a
           # downgrade: the same version code would do, one more is unambiguous.
-          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 18/' packaging/android/build_apk.py
+          sed -i 's/^VERSION_CODE = 14$/VERSION_CODE = 19/' packaging/android/build_apk.py
           # The std the wasm mods are linked against, carried in the APK's assets: a `.hmod`
           # copied into `horizon-mods/` needs nothing beside it.
           mkdir -p packaging/android/wasm-std
@@ -132,7 +136,7 @@ jobs:
 
           # What this build must be, checked, not assumed.
           grep -q '"hmod": (".hmod"' packaging/android/build_apk.py
-          grep -q 'VERSION_CODE = 18' packaging/android/build_apk.py
+          grep -q 'VERSION_CODE = 19' packaging/android/build_apk.py
           grep -q 'id.endsWith(".hmod") ? "StarlingHmod"' packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
           grep -q 'fn folded(symbol: &str)' crates/horizon-mod-wasm/src/link.rs
           grep -q 'same.ok_or_else(unresolved)' crates/horizon-mod-wasm/src/link.rs

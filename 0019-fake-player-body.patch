@@ -1,0 +1,59 @@
+--- a/crates/horizon-client/src/lan/hub.rs
++++ b/crates/horizon-client/src/lan/hub.rs
+@@ -1393,6 +1393,26 @@
+         }
+     }
+ 
++    /// `PlayerList.add` for a connectionless guest: `ClientPacketListener` makes a
++    /// player entity only for a uuid its list already holds, so a fake's profile goes
++    /// to the clients of the level before the tracking pass pairs its body.
++    pub fn announce_fake(&mut self, index: usize) {
++        let (uuid, name, mode) = {
++            let g = &self.guests[index];
++            (g.uuid, g.name.clone(), g.game_mode)
++        };
++        let entry = C::PlayerInfoUpdate(play::PlayerInfoUpdate {
++            actions: Self::INFO_ACTIONS,
++            entries: vec![self.player_info(uuid, &name, mode, 0)],
++        })
++        .encode();
++        self.guests.update_all(|g| {
++            if (g.placed || g.held) && g.participates_online() {
++                g.sender.send(entry.clone());
++            }
++        });
++    }
++
+     fn player_info(&self, uuid: u128, name: &str, mode: i32, latency: i32) -> play::PlayerInfo {
+         let guest = self
+             .guests
+@@ -3315,8 +3335,16 @@
+         let mut all: Vec<EntityState> = Vec::with_capacity(ctx.entities.len() + self.guests.len());
+         let modified_particles =
+             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
++        // A fake player (`Host::fake_player`) is placed but not online, so `here`
++        // says no: its body is still a body the level's clients see, or a mod's bot
++        // would be a name in the chat and nothing in the world.
+         let placed: Vec<usize> = (0..self.guests.len())
+-            .filter(|&i| self.here(&self.guests[i]) && self.guests[i].body_present())
++            .filter(|&i| {
++                let g = &self.guests[i];
++                let body = self.here(g)
++                    || (g.is_fake() && g.placed && g.dimension == self.config.dimension);
++                body && g.body_present()
++            })
+             .collect();
+         let guest_states: Vec<_> = placed
+             .into_iter()
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -513,6 +513,9 @@
+         let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
+         guest.dimension = level.dimension_id().to_owned();
+         host.hub.guests.push(guest);
++        // The clients add a player body only for a profile in their list.
++        let index = host.hub.guests.len() - 1;
++        host.hub.announce_fake(index);
+         host.play
+             .insert(conn, super::lan_actions::GuestPlay::default());
+         self.next_entity = id;
