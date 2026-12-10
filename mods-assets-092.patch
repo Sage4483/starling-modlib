@@ -1,0 +1,59 @@
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+index 3826d7df27..0d5e410d88 100644
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -242,6 +242,46 @@ fn library_dir() -> Option<PathBuf> {
+     })
+ }
+ 
++/// Starling: the native mod libraries this APK ships in its assets, laid into the app's own files
++/// once per APK, where a Compile would have left them (`native-libs/native-mods.json`, each
++/// `lib<id>.so`, each mod's package under `sunrise-native-mods/<id>/`). `assets/native-libs/index.txt`
++/// lists the files, one relative path a line. The list laid is kept: a mod turned off or deleted
++/// since stays that way on the next start.
++fn lay_shipped_native_libs(private: &Path) {
++    let Some(index) = asset("native-libs/index.txt") else {
++        return;
++    };
++    let Ok(index) = String::from_utf8(index) else {
++        return;
++    };
++    let folder = private.join("native-libs");
++    if std::fs::read_to_string(folder.join(".shipped")).is_ok_and(|laid| laid == index) {
++        return;
++    }
++    let mut count = 0;
++    for line in index.lines() {
++        let line = line.trim();
++        if line.is_empty() || line.starts_with('#') || line.contains("..") {
++            continue;
++        }
++        let Some(bytes) = asset(&format!("native-libs/{line}")) else {
++            continue;
++        };
++        let path = folder.join(line);
++        if let Some(parent) = path.parent() {
++            let _ = std::fs::create_dir_all(parent);
++        }
++        if std::fs::write(&path, &bytes).is_ok() {
++            count += 1;
++        }
++    }
++    let _ = std::fs::write(folder.join(".shipped"), &index);
++    logcat(
++        log::Level::Info,
++        &format!("Starling: {count} shipped native mod file(s) in {}", folder.display()),
++    );
++}
++
+ /// A file of the APK's assets/, whole.
+ fn asset(name: &str) -> Option<Vec<u8>> {
+     let name = std::ffi::CString::new(name).ok()?;
+@@ -1765,6 +1805,7 @@ pub fn main(app: AndroidApp, hooks: Start) {
+     sunrise_protocol::set_name_servers(dns_servers);
+     let _ = ARGS.set(args.clone());
+     let _ = APP.set(app);
++    lay_shipped_native_libs(&private);
+     // Starling: before the settings or the launcher read their start markers.
+     let _ = sunrise_client::graphics::EXIT_AFTER.set(exit_after);
+     if !in_game {
