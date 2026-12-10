@@ -12,7 +12,8 @@ name: build-090-hmod
 # Chinese UI comes from `full090.patch` (assets/horizon/lang/zh_cn.json, launcher/lang/zh.json)
 # and the CJK faces in the kit, both applied here as the all-mods line applies them.
 
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
 
 
 jobs:

@@ -1,7 +1,8 @@
 name: build-090-mods
 
 
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
 
 
 jobs:

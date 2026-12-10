@@ -19,7 +19,8 @@ name: build-090-hmod-zh
 # phone, with the version code raised: installing this one replaces that build in place instead
 # of being refused as a different app or a downgrade.
 
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
 
 env:
   # The translation line: read-only, at its main branch. A newer kit.zip there is picked up by
