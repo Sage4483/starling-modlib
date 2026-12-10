@@ -15,3 +15,25 @@
          if only.is_some_and(|only| !only.iter().any(|key| key.starts_with(&prefix))) {
              continue;
          }
+@@ -586,7 +594,21 @@
+         collect(&module, &items, &file, owners.get(krate), &mut candidates);
+     }
+     let mut aliases = Vec::new();
++    let pick_t0 = std::time::Instant::now();
++    let mut pick_seen = 0usize;
+     for (key, mut found) in candidates {
++        pick_seen += 1;
++        if pick_seen % 250 == 0 {
++            eprintln!(
++                "functions: {pick_seen} candidates inspected, {} kept, {}s",
++                index.functions.len(),
++                pick_t0.elapsed().as_secs()
++            );
++        }
++        // Test bodies never carry a replacement slot and one of them costs 40s to analyse.
++        if key.contains("::tests::") || key.ends_with("::tests") {
++            continue;
++        }
+         let krate = key.split("::").next().unwrap_or_default();
+         if only.is_some_and(|only| !only.contains(&key))
+             || (layout.domain(krate).is_none() && !marked.contains(&key))
