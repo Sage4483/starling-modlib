@@ -165,7 +165,8 @@ jobs:
         run: |
           set -e
           packages=()
-          for id in $MODS; do
+          IFS=',' read -ra ids <<< "$MODS"
+          for id in "${ids[@]}"; do
             if [ -f "mods-0.9.1/$id.smod" ]; then packages+=("mods-0.9.1/$id.smod"); else packages+=("mods/$id.smod"); fi
           done
           echo "mods: ${packages[*]}"
