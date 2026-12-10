@@ -44,7 +44,7 @@ jobs:
           sudo chmod 600 "$where/release.swap"
           sudo mkswap "$where/release.swap" > /dev/null
           sudo swapon "$where/release.swap"
-          sudo sysctl -w vm.swappiness=10
+          sudo sysctl -w vm.swappiness=60
           sudo sysctl -w vm.vfs_cache_pressure=50
           free -h
           echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
@@ -100,6 +100,8 @@ jobs:
       - name: the unstaged source and the staged game
         if: inputs.staged
         working-directory: starling
+        env:
+          SUNRISE_FN_SKIP_SERVER: "1"
         run: |
           set -ex
           ( while true; do echo "sample $(date +%H:%M:%S) $(free -m | sed -n 2p) top=$(ps -eo rss=,comm= --sort=-rss | sed -n 1p)"; sleep 15; done ) &

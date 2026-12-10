@@ -1,5 +1,5 @@
---- a/crates/sunrise-mod-api-gen/src/functions.rs	2026-12-10 17:56:06.879077691 +0800
-+++ b/crates/sunrise-mod-api-gen/src/functions.rs	2026-12-10 17:56:06.908077832 +0800
+--- a/crates/sunrise-mod-api-gen/src/functions.rs	2026-12-10 18:15:45.039577414 +0800
++++ b/crates/sunrise-mod-api-gen/src/functions.rs	2026-12-10 18:15:45.045577361 +0800
 @@ -552,8 +552,36 @@
              });
          }
@@ -39,7 +39,7 @@
      let files: Vec<(String, String, PathBuf)> = index
          .crates
          .values()
-@@ -567,6 +595,14 @@
+@@ -567,9 +595,26 @@
          .collect();
      for (module, relative, path) in files {
          let prefix = format!("{module}::");
@@ -54,7 +54,19 @@
          if only.is_some_and(|only| !only.iter().any(|key| key.starts_with(&prefix))) {
              continue;
          }
-@@ -583,10 +619,28 @@
++        // The server half of the game is the biggest slice of the widened tree and no client-side
++        // mod names it: a build that only needs client slots skips it. The index costs about a
++        // megabyte a candidate, so this is the difference between 14 GB and a runner that lives.
++        if std::env::var_os("SUNRISE_FN_SKIP_SERVER").is_some()
++            && module.contains("::server_side")
++            && !marked.iter().any(|target| target.starts_with(&prefix))
++        {
++            continue;
++        }
+         let text =
+             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+         let items = syn::parse_file(&text)
+@@ -583,10 +628,31 @@
              lines: &lines,
          };
          let krate = module.split("::").next().unwrap_or_default();
@@ -80,13 +92,16 @@
 +            );
 +        }
 +        // Test bodies never carry a replacement slot and one of them costs 40s to analyse.
-+        if key.contains("::tests::") || key.ends_with("::tests") {
++        if key.contains("::tests::")
++            || key.ends_with("::tests")
++            || key.contains("_tests::")
++        {
 +            continue;
 +        }
          let krate = key.split("::").next().unwrap_or_default();
          if only.is_some_and(|only| !only.contains(&key))
              || (layout.domain(krate).is_none() && !marked.contains(&key))
-@@ -635,6 +689,7 @@
+@@ -635,6 +701,7 @@
                  );
              }
          }
