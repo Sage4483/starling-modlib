@@ -2038,7 +2038,7 @@ index 1d7f8c03dc..556f86f1dc 100644
                                  tc.settings.preset_name.clone()
                              };
 diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
-index 7416cf4ab3..2d6eec693a 100644
+index 7416cf4ab3..c150f2dc9b 100644
 --- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
 +++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
 @@ -518,7 +518,7 @@ fn toggle(
@@ -2603,6 +2603,15 @@ index 7416cf4ab3..2d6eec693a 100644
                  Action::FmOpenDetails(idx),
                  false,
              );
+@@ -2950,7 +2950,7 @@ impl Launcher {
+                 ui,
+                 &mut self.targets,
+                 ren_r,
+-                "Rename",
++                "重命名",
+                 Action::FmOpenRename(idx),
+                 false,
+             );
 @@ -2958,7 +2958,7 @@ impl Launcher {
                  ui,
                  &mut self.targets,
@@ -2754,6 +2763,15 @@ index 7416cf4ab3..2d6eec693a 100644
                      details.rel_path,
                      details.kind_label,
                      crate::ha_launcher::catalog::format_file_size(details.size_bytes),
+@@ -3222,7 +3222,7 @@ impl Launcher {
+                         ui,
+                         &mut self.targets,
+                         [mx + 18.0, btn_y, bw, 34.0],
+-                        "Rename",
++                        "重命名",
+                         Action::FmOpenRename(entry_idx),
+                         false,
+                     );
 @@ -3230,7 +3230,7 @@ impl Launcher {
                          ui,
                          &mut self.targets,

@@ -1,8 +1,8 @@
 diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
-index 1d5f2ede..9baff0b1 100644
+index 14e7d57e0d..2404c4e984 100644
 --- a/packaging/android/build_apk.py
 +++ b/packaging/android/build_apk.py
-@@ -335,6 +335,32 @@ def assets(out, abi=None):
+@@ -335,6 +335,35 @@ def assets(out, abi=None):
      zip_folder(HERE.parent / "lowbudget" / "pack", folder / "lowbudget.zip")
      zip_folder(HERE.parent / "shaderpacks" / "starling-visuals", folder / "StarlingVisuals.zip")
      shutil.copyfile(folder / "StarlingVisuals.zip", out / "StarlingVisuals.zip")
@@ -28,6 +28,9 @@ index 1d5f2ede..9baff0b1 100644
 +        except (OSError, KeyError, zipfile.BadZipFile):
 +            continue
 +        match = re.search(r'^\[mod\]\s*$.*?^id\s*=\s*"([^"]+)"', text, re.S | re.M)
++        if match is None:
++            # Starling: a package of ours names its id on the first line, with no [mod] table.
++            match = re.search(r'^id\s*=\s*"([^"]+)"', text, re.M)
 +        if match is None or match.group(1) not in ids:
 +            continue
 +        (folder / "smods").mkdir(exist_ok=True)
@@ -36,7 +39,7 @@ index 1d5f2ede..9baff0b1 100644
  
  
 diff --git a/packaging/android/java/io/github/juanluci/starling/NativeMods.java b/packaging/android/java/io/github/juanluci/starling/NativeMods.java
-index edf4b21d..7f20770d 100644
+index edf4b21d0e..7f20770d94 100644
 --- a/packaging/android/java/io/github/juanluci/starling/NativeMods.java
 +++ b/packaging/android/java/io/github/juanluci/starling/NativeMods.java
 @@ -156,6 +156,95 @@ final class NativeMods {
@@ -136,7 +139,7 @@ index edf4b21d..7f20770d 100644
          new File(dir, "current").delete();
          new File(dir, "starts").delete();
 diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
-index a64cd391..a901d58c 100644
+index 6241fd970a..4afa842c8e 100644
 --- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
 +++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
 @@ -201,6 +201,10 @@ public class StarlingActivity extends NativeActivity {

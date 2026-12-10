@@ -1,8 +1,8 @@
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
-index 3826d7df27..0d5e410d88 100644
+index 3826d7df27..55c296a564 100644
 --- a/crates/sunrise-client/src/android.rs
 +++ b/crates/sunrise-client/src/android.rs
-@@ -242,6 +242,46 @@ fn library_dir() -> Option<PathBuf> {
+@@ -242,6 +242,54 @@ fn library_dir() -> Option<PathBuf> {
      })
  }
  
@@ -31,7 +31,15 @@ index 3826d7df27..0d5e410d88 100644
 +        let Some(bytes) = asset(&format!("native-libs/{line}")) else {
 +            continue;
 +        };
-+        let path = folder.join(line);
++        // Starling: `@game/` is the game folder (the mod packages its Mods page has to list for the
++        // libraries to open), everything else the app's own files.
++        let path = match line.strip_prefix("@game/") {
++            Some(rest) => match std::env::var_os("SUNRISE_HOME") {
++                Some(home) => PathBuf::from(home).join(rest),
++                None => continue,
++            },
++            None => folder.join(line),
++        };
 +        if let Some(parent) = path.parent() {
 +            let _ = std::fs::create_dir_all(parent);
 +        }
@@ -49,7 +57,7 @@ index 3826d7df27..0d5e410d88 100644
  /// A file of the APK's assets/, whole.
  fn asset(name: &str) -> Option<Vec<u8>> {
      let name = std::ffi::CString::new(name).ok()?;
-@@ -1765,6 +1805,7 @@ pub fn main(app: AndroidApp, hooks: Start) {
+@@ -1765,6 +1813,7 @@ pub fn main(app: AndroidApp, hooks: Start) {
      sunrise_protocol::set_name_servers(dns_servers);
      let _ = ARGS.set(args.clone());
      let _ = APP.set(app);

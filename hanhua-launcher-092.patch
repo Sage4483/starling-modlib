@@ -1,0 +1,1547 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/account.rs b/crates/sunrise-client/src/ha_launcher/account.rs
+index 107c3c3f9b..be937c06c8 100644
+--- a/crates/sunrise-client/src/ha_launcher/account.rs
++++ b/crates/sunrise-client/src/ha_launcher/account.rs
+@@ -112,7 +112,7 @@ impl SignIn {
+                 SignInState::Done(Err(format!("Playing offline as {name}")))
+             }
+             State::Failed(reason) => SignInState::Done(Err(crate::lang::get(&reason))),
+-            State::Offline => SignInState::Done(Err("Signed out".into())),
++            State::Offline => SignInState::Done(Err("已退出登录".into())),
+             State::Starting | State::Resuming | State::Progress(_) => SignInState::Starting,
+         }
+     }
+diff --git a/crates/sunrise-client/src/ha_launcher/browser.rs b/crates/sunrise-client/src/ha_launcher/browser.rs
+index a929825502..8cae46d7b5 100644
+--- a/crates/sunrise-client/src/ha_launcher/browser.rs
++++ b/crates/sunrise-client/src/ha_launcher/browser.rs
+@@ -55,9 +55,9 @@ impl Kind {
+ 
+     pub fn label(self) -> &'static str {
+         match self {
+-            Kind::Mod => "Mods",
++            Kind::Mod => "模组",
+             Kind::ResourcePack => "Resource packs",
+-            Kind::Modpack => "Modpacks",
++            Kind::Modpack => "整合包",
+             Kind::Shader => "Shader packs",
+             Kind::DataPack => "Data packs",
+         }
+@@ -116,9 +116,9 @@ impl Support {
+ 
+     pub fn label(&self) -> &'static str {
+         match self {
+-            Support::Works => "Works",
+-            Support::Partial(_) => "Partly",
+-            Support::No(_) => "Doesn't run",
++            Support::Works => "可用",
++            Support::Partial(_) => "部分可用",
++            Support::No(_) => "无法运行",
+         }
+     }
+ 
+diff --git a/crates/sunrise-client/src/ha_launcher/browser/curseforge.rs b/crates/sunrise-client/src/ha_launcher/browser/curseforge.rs
+index 9d91e6d1db..b2e6141681 100644
+--- a/crates/sunrise-client/src/ha_launcher/browser/curseforge.rs
++++ b/crates/sunrise-client/src/ha_launcher/browser/curseforge.rs
+@@ -59,7 +59,7 @@ impl CurseForge {
+         let response = super::download::agent(url)
+             .get(url)
+             .set("x-api-key", &self.key)
+-            .set("Accept", "application/json")
++            .set("接受", "application/json")
+             .call()
+             .map_err(|e| match e {
+                 ureq::Error::Status(403, _) => "CurseForge refused the launcher's API key.".into(),
+diff --git a/crates/sunrise-client/src/ha_launcher/browser/details.rs b/crates/sunrise-client/src/ha_launcher/browser/details.rs
+index 0dfdd42213..8852f341b3 100644
+--- a/crates/sunrise-client/src/ha_launcher/browser/details.rs
++++ b/crates/sunrise-client/src/ha_launcher/browser/details.rs
+@@ -25,11 +25,11 @@ impl Sort {
+     ];
+     pub fn label(self) -> &'static str {
+         match self {
+-            Sort::Relevance => "Relevance",
+-            Sort::Downloads => "Downloads",
++            Sort::Relevance => "相关度",
++            Sort::Downloads => "下载",
+             Sort::Follows => "Follows",
+-            Sort::Newest => "Newest",
+-            Sort::Updated => "Updated",
++            Sort::Newest => "最新",
++            Sort::Updated => "已更新",
+         }
+     }
+     /// Modrinth's `index`.
+@@ -187,8 +187,8 @@ pub fn modrinth_details(project: &Value, members: &Value) -> Details {
+     gallery.sort_by_key(|(order, i)| (!i.featured, *order));
+     let mut links = Vec::new();
+     for (key, label) in [
+-        ("source_url", "Source"),
+-        ("issues_url", "Issues"),
++        ("source_url", "来源"),
++        ("issues_url", "问题"),
+         ("wiki_url", "Wiki"),
+         ("discord_url", "Discord"),
+     ] {
+@@ -213,7 +213,7 @@ pub fn modrinth_details(project: &Value, members: &Value) -> Details {
+         .flatten()
+         .filter_map(|m| {
+             let name = m["user"]["username"].as_str()?.to_owned();
+-            Some((m["role"].as_str() != Some("Owner"), name))
++            Some((m["role"].as_str() != Some("作者"), name))
+         })
+         .collect();
+     owners.sort();
+@@ -309,7 +309,7 @@ mod tests {
+         });
+         let members = json!([
+             {"user": {"username": "helper"}, "role": "Member"},
+-            {"user": {"username": "Macaw"}, "role": "Owner"}
++            {"user": {"username": "Macaw"}, "role": "作者"}
+         ]);
+         let d = modrinth_details(&project, &members);
+         assert_eq!(
+@@ -321,7 +321,7 @@ mod tests {
+         );
+         assert_eq!(
+             d.links.iter().map(|l| l.label.as_str()).collect::<Vec<_>>(),
+-            ["Source", "Discord", "Donate (Ko-fi)"]
++            ["来源", "Discord", "赞助（Ko-fi）"]
+         );
+         assert_eq!(d.authors, ["Macaw", "helper"]);
+         assert_eq!(d.categories, ["decoration", "utility"]);
+diff --git a/crates/sunrise-client/src/ha_launcher/browser/sunrise.rs b/crates/sunrise-client/src/ha_launcher/browser/sunrise.rs
+index f08d16f37c..8137cd38fc 100644
+--- a/crates/sunrise-client/src/ha_launcher/browser/sunrise.rs
++++ b/crates/sunrise-client/src/ha_launcher/browser/sunrise.rs
+@@ -262,7 +262,7 @@ fn kind_of(kind: &index::Kind) -> Option<Kind> {
+ /// Where the registry's mod policy is: who owns and answers for a project, takedowns.
+ pub const POLICY: &str = "https://playsunrise.net/mods/policy";
+ 
+-/// Whether the Sunrise project made `p` (the mod policy's "Official": author Sunrise, source in
++/// Whether the Sunrise project made `p` (the mod policy's "官方": author Sunrise, source in
+ /// the horizon-rust organisation).
+ pub fn official(p: &index::Project) -> bool {
+     p.authors == ["Sunrise"]
+@@ -510,15 +510,15 @@ impl Source for Registry {
+             body,
+             links: [
+                 Link {
+-                    label: "Source".into(),
++                    label: "来源".into(),
+                     url: p.source.clone(),
+                 },
+                 Link {
+-                    label: "Page".into(),
++                    label: "页".into(),
+                     url: project.page.clone(),
+                 },
+                 Link {
+-                    label: "Report".into(),
++                    label: "报告".into(),
+                     url: format!("{REPORT}&title={}", p.id),
+                 },
+             ]
+@@ -574,8 +574,8 @@ fn local_path(path: &str) -> &str {
+ /// What the registry adds to an installed entry.
+ fn trust_label(trust: Trust) -> &'static str {
+     match trust {
+-        Trust::Verified => "Verified",
+-        Trust::Unsigned => "Unsigned",
++        Trust::Verified => "已验证",
++        Trust::Unsigned => "未签名",
+     }
+ }
+ 
+diff --git a/crates/sunrise-client/src/ha_launcher/catalog.rs b/crates/sunrise-client/src/ha_launcher/catalog.rs
+index 7dbaf7e218..55e34f3de0 100644
+--- a/crates/sunrise-client/src/ha_launcher/catalog.rs
++++ b/crates/sunrise-client/src/ha_launcher/catalog.rs
+@@ -422,13 +422,13 @@ impl Page {
+     ];
+     pub fn name(self) -> &'static str {
+         match self {
+-            Self::Play => "Play",
+-            Self::Mods => "Mods",
+-            Self::Packs => "Resource Pack",
+-            Self::Shaders => "Shaders",
+-            Self::Installed => "Installed",
+-            Self::Settings => "Settings",
+-            Self::Skins => "Skins",
++            Self::Play => "开始游戏",
++            Self::Mods => "模组",
++            Self::Packs => "资源包",
++            Self::Shaders => "光影",
++            Self::Installed => "已安装",
++            Self::Settings => "设置",
++            Self::Skins => "皮肤",
+         }
+     }
+     pub fn is_catalog(self) -> bool {
+@@ -454,14 +454,14 @@ pub enum SettingsCategory {
+ impl SettingsCategory {
+     pub fn title(self) -> &'static str {
+         match self {
+-            Self::Overview => "Settings",
++            Self::Overview => "设置",
+             Self::Video => "Video Settings",
+-            Self::Launcher => "Launcher Settings",
++            Self::Launcher => "启动器设置",
+             Self::Theme => "Theme Customization",
+-            Self::Controls => "Controls & HUD Layout",
++            Self::Controls => "操作与 HUD 布局",
+             Self::Experimental => "Experimental Stuff",
+-            Self::Diagnostics => "Diagnostics & Logs",
+-            Self::Account => "Account",
++            Self::Diagnostics => "诊断与日志",
++            Self::Account => "账户",
+         }
+     }
+ }
+@@ -526,7 +526,7 @@ impl TransferTracker {
+         }
+         let s = self.speed_mib_s.max(0.0);
+         if s < 0.05 {
+-            "Calculating...".into()
++            "计算中…".into()
+         } else if s < 1.0 {
+             format!("{:.0} KiB/s", s * 1024.0)
+         } else {
+@@ -609,9 +609,9 @@ impl InstalledFilter {
+     pub fn label(self) -> &'static str {
+         match self {
+             Self::All => "All",
+-            Self::Mods => "Mods",
+-            Self::Packs => "Resource Packs",
+-            Self::Shaders => "Shaders",
++            Self::Mods => "模组",
++            Self::Packs => "资源包",
++            Self::Shaders => "光影",
+         }
+     }
+     pub fn matches(self, kind: crate::ha_launcher::client::content_files::Kind) -> bool {
+@@ -636,10 +636,10 @@ pub enum InstalledSort {
+ impl InstalledSort {
+     pub fn label(self) -> &'static str {
+         match self {
+-            Self::Name => "Sort: Name",
+-            Self::Type => "Sort: Type",
+-            Self::Size => "Sort: Size",
+-            Self::Status => "Sort: Status",
++            Self::Name => "排序：名称",
++            Self::Type => "排序：类型",
++            Self::Size => "排序：大小",
++            Self::Status => "排序：状态",
+         }
+     }
+     pub fn next(self) -> Self {
+@@ -1151,13 +1151,13 @@ impl Catalog {
+         self.fm_clipboard = Some((paths, is_cut));
+         self.status = format!(
+             "{} {count} item(s) to clipboard. Open destination folder and tap Paste.",
+-            if is_cut { "Cut" } else { "Copied" }
++            if is_cut { "Cut" } else { "已复制" }
+         );
+     }
+ 
+     pub fn fm_paste_here(&mut self, home: &Path) {
+         let Some((sources, is_cut)) = self.fm_clipboard.clone() else {
+-            self.status = "Clipboard is empty.".into();
++            self.status = "剪贴板为空。".into();
+             return;
+         };
+         let game = self.config.game_home(home);
+@@ -1175,7 +1175,7 @@ impl Catalog {
+                 self.fm_selected.clear();
+                 self.status = format!(
+                     "{} {count} item(s) into '/{}'.",
+-                    if is_cut { "Moved" } else { "Pasted" },
++                    if is_cut { "已移动" } else { "已粘贴" },
+                     self.fm_current_dir
+                 );
+                 self.refresh(home);
+@@ -1275,7 +1275,7 @@ impl Catalog {
+         self.worker = None;
+         self.downloading = None;
+         self.downloading_title.clear();
+-        self.status = "Download cancelled.".into();
++        self.status = "下载已取消。".into();
+     }
+     pub fn download_label(&self, project: &Project) -> Option<String> {
+         if native_unsupported(project) {
+@@ -1309,7 +1309,7 @@ impl Catalog {
+                             || item.file == format!("sunrise-native-mods/{}.hnmod", project.id))
+                 }))
+         {
+-            return Some("Installed".into());
++            return Some("已安装".into());
+         }
+         None
+     }
+@@ -1319,9 +1319,9 @@ impl Catalog {
+             .as_ref()
+             .is_some_and(|(source, id)| *source == project.source && *id == project.id)
+         {
+-            "Retry"
++            "重试"
+         } else {
+-            "Install"
++            "安装"
+         }
+     }
+     fn job(&mut self, status: &str, job: impl FnOnce() -> Result<Reply, String> + Send + 'static) {
+@@ -1409,7 +1409,7 @@ impl Catalog {
+         }
+         let reply = self.worker.as_ref().and_then(|rx| match rx.try_recv() {
+             Ok(v) => Some(v),
+-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Launcher worker stopped".into())),
++            Err(mpsc::TryRecvError::Disconnected) => Some(Err("启动器工作线程已停止".into())),
+             Err(_) => None,
+         });
+         if let Some(reply) = reply {
+@@ -1436,7 +1436,7 @@ impl Catalog {
+             .as_ref()
+             .and_then(|rx| match rx.try_recv() {
+                 Ok(v) => Some(v),
+-                Err(mpsc::TryRecvError::Disconnected) => Some(Err("Search worker stopped".into())),
++                Err(mpsc::TryRecvError::Disconnected) => Some(Err("搜索线程已停止".into())),
+                 Err(_) => None,
+             });
+         if let Some(result) = result {
+@@ -1718,7 +1718,7 @@ impl Catalog {
+             self.fetch_icons(home);
+         } else {
+             self.results.clear();
+-            self.status = "Searching... You can switch tabs while results load.".into();
++            self.status = "搜索中…切换标签不影响加载。".into();
+         }
+         self.start_search();
+     }
+@@ -1887,7 +1887,7 @@ impl Catalog {
+             (Kind::Shader, browser::SourceId::Modrinth) => "Downloading shader pack ZIP...",
+             (Kind::Mod, browser::SourceId::Modrinth) => "Downloading and porting Modrinth mod...",
+             (Kind::Mod, _) => "Downloading Sunrise mod package...",
+-            _ => "Checking compatibility and downloading...",
++            _ => "正在检查兼容性并下载…",
+         };
+         self.job(status, move || {
+             std::fs::create_dir_all(&game).map_err(|e| e.to_string())?;
+@@ -1935,7 +1935,7 @@ impl Catalog {
+                 }
+             };
+             if cancelled.load(Ordering::Relaxed) {
+-                return Err("Download cancelled".into());
++                return Err("下载已取消".into());
+             }
+             Ok(Reply::Done(
+                 if native {
+@@ -1977,7 +1977,7 @@ impl Catalog {
+                         on.enabled.insert(bid.to_owned());
+                     }
+                     self.status = match on.save(&game) {
+-                        Ok(()) => "Selection saved for the next game launch".into(),
++                        Ok(()) => "选择已保存，下次启动游戏生效".into(),
+                         Err(e) => format!("Could not save the selection: {e}"),
+                     };
+                     self.refresh(home);
+@@ -2015,7 +2015,7 @@ impl Catalog {
+                 settings.save(&path);
+             }
+         }
+-        self.status = "Selection saved for the next game launch".into();
++        self.status = "选择已保存，下次启动游戏生效".into();
+         self.refresh(home);
+     }
+     pub fn remove_local(&mut self, home: &Path) {
+@@ -2336,7 +2336,7 @@ fn install_modrinth_jar_fallback(
+         checksum: format!("{algo}:{hash}"),
+         page: project.page.clone(),
+         dependency: false,
+-        verdict: Some("Downloaded".into()),
++        verdict: Some("已下载".into()),
+         skipped: Vec::new(),
+         namespaces: vec![slug],
+     });
+diff --git a/crates/sunrise-client/src/ha_launcher/chooser.rs b/crates/sunrise-client/src/ha_launcher/chooser.rs
+index cc3ff9d370..aef524c8f5 100644
+--- a/crates/sunrise-client/src/ha_launcher/chooser.rs
++++ b/crates/sunrise-client/src/ha_launcher/chooser.rs
+@@ -84,7 +84,7 @@ impl Launcher {
+                         (
+                             format!("{percent}%"),
+                             if percent == 100 {
+-                                "Native resolution".into()
++                                "原生分辨率".into()
+                             } else if percent > 100 {
+                                 "Higher 3D rendering resolution".into()
+                             } else {
+@@ -108,7 +108,7 @@ impl Launcher {
+                 )
+             }
+             Kind::InputHost => (
+-                "Input mode",
++                "输入模式",
+                 "Mouse mode uses a physical keyboard. Touch mode keeps the Android keyboard.",
+                 crate::ha_launcher::catalog::InputHost::ALL
+                     .into_iter()
+@@ -178,7 +178,7 @@ impl Launcher {
+                             // As the Play page counts them: Profile 1 is the game folder (0).
+                             format!("Profile {}", id + 1),
+                             if id == 0 {
+-                                "Default profile".into()
++                                "默认档案".into()
+                             } else {
+                                 "Separate saves, mods and packs".into()
+                             },
+@@ -189,20 +189,20 @@ impl Launcher {
+                     .collect();
+                 if let Some(id) = next {
+                     choices.push((
+-                        "Create profile".into(),
++                        "新建档案".into(),
+                         format!("Create Profile {}", id + 1),
+                         Action::ChooseProfile(id),
+                         false,
+                     ));
+                 }
+                 (
+-                    "Choose profile",
++                    "选择档案",
+                     "Each profile keeps its own game settings and saves.",
+                     choices,
+                 )
+             }
+             Kind::UiScale => (
+-                "Launcher UI scale",
++                "启动器界面缩放",
+                 "Adapts the launcher to your phone's DPI. Increase or decrease if touch controls and text feel too small or too large.",
+                 [
+                     (
+@@ -292,12 +292,12 @@ impl Chooser {
+             device: Some(name),
+             choices: vec![
+                 (
+-                    "Remove".into(),
++                    "移除".into(),
+                     String::new(),
+                     Action::ConfirmDeleteLocal,
+                     false,
+                 ),
+-                ("Cancel".into(), String::new(), Action::Dismiss, true),
++                ("取消".into(), String::new(), Action::Dismiss, true),
+             ],
+             deletes: Vec::new(),
+             scroll: 0.0,
+@@ -312,14 +312,14 @@ impl Chooser {
+             device: Some(format!("Profile {}", id + 1)),
+             choices: vec![
+                 (
+-                    "Delete".into(),
++                    "删除".into(),
+                     format!("Delete Profile {} for good", id + 1),
+                     Action::ConfirmDeleteProfile(id),
+                     false,
+                 ),
+                 (
+-                    "Cancel".into(),
+-                    "Back to the profiles".into(),
++                    "取消".into(),
++                    "返回配置".into(),
+                     Action::Profile,
+                     true,
+                 ),
+@@ -454,7 +454,7 @@ impl Chooser {
+                 let r = [w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
+                 ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
+                 ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
+-                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "Delete");
++                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "删除");
+                 if let Some(c) = ui.clip_rect(r) {
+                     targets.push((c, delete));
+                 }
+@@ -465,7 +465,7 @@ impl Chooser {
+             ui,
+             targets,
+             [32.0, h - 74.0, 160.0, 44.0],
+-            "Cancel",
++            "取消",
+             Action::Dismiss,
+             false,
+             10.0,
+diff --git a/crates/sunrise-client/src/ha_launcher/content_files.rs b/crates/sunrise-client/src/ha_launcher/content_files.rs
+index 99ba2e5b9b..9fe0eee964 100644
+--- a/crates/sunrise-client/src/ha_launcher/content_files.rs
++++ b/crates/sunrise-client/src/ha_launcher/content_files.rs
+@@ -22,9 +22,9 @@ impl Kind {
+     }
+     pub fn label(self) -> &'static str {
+         match self {
+-            Self::Mods => "Mods",
+-            Self::Packs => "Resource Packs",
+-            Self::Shaders => "Shaders",
++            Self::Mods => "模组",
++            Self::Packs => "资源包",
++            Self::Shaders => "光影",
+         }
+     }
+     pub fn accepts(self, name: &str) -> bool {
+@@ -59,7 +59,7 @@ pub fn validate(
+ ) -> crate::ha_launcher::client::Result<bool> {
+     if !plain_name(name) || !kind.accepts(name) {
+         return Err(
+-            "Choose a ZIP pack, .sshader shader pack or sandboxed .smod matching this folder"
++            "选择与此文件夹匹配的 ZIP 整合包、.sshader 光影包或沙盒 .smod"
+                 .into(),
+         );
+     }
+@@ -83,7 +83,7 @@ pub fn validate(
+     let mut buffer = [0u8; 65536];
+     for i in 0..zip.len() {
+         if cancelled() {
+-            return Err("Import cancelled".into());
++            return Err("导入已取消".into());
+         }
+         let mut entry = zip.by_index(i)?;
+         let raw = entry.name()?.into_owned();
+@@ -121,7 +121,7 @@ pub fn validate(
+         let mut actual = 0u64;
+         while !entry.is_dir() {
+             if cancelled() {
+-                return Err("Import cancelled".into());
++                return Err("导入已取消".into());
+             }
+             let n = entry.read(&mut buffer)?;
+             if n == 0 {
+@@ -176,7 +176,7 @@ pub fn copy_bounded(
+         if !progress(total) {
+             return Err(io::Error::new(
+                 io::ErrorKind::Interrupted,
+-                "Import cancelled",
++                "导入已取消",
+             ));
+         }
+         let n = input.read(&mut buffer)?;
+diff --git a/crates/sunrise-client/src/ha_launcher/display.rs b/crates/sunrise-client/src/ha_launcher/display.rs
+index 63934d7ea2..15f14321c8 100644
+--- a/crates/sunrise-client/src/ha_launcher/display.rs
++++ b/crates/sunrise-client/src/ha_launcher/display.rs
+@@ -169,7 +169,7 @@ pub enum Aspect {
+ impl Aspect {
+     pub fn label(self) -> &'static str {
+         match self {
+-            Self::Native => "Native",
++            Self::Native => "原生",
+             Self::Wide => "16:9",
+             Self::Classic => "4:3",
+             Self::Square => "1:1",
+diff --git a/crates/sunrise-client/src/ha_launcher/display_settings.rs b/crates/sunrise-client/src/ha_launcher/display_settings.rs
+index 6659b87b04..0ab33d8263 100644
+--- a/crates/sunrise-client/src/ha_launcher/display_settings.rs
++++ b/crates/sunrise-client/src/ha_launcher/display_settings.rs
+@@ -30,7 +30,7 @@ pub(super) fn rows<'a>(
+             rows.push((
+                 title,
+                 "Game margins from the current window edges",
+-                SettingControl::SectionHeader("Display", Icon::Monitor),
++                SettingControl::SectionHeader("显示", Icon::Monitor),
+             ));
+         }
+         let control = if option.margin_preview().is_some() {
+diff --git a/crates/sunrise-client/src/ha_launcher/document_store.rs b/crates/sunrise-client/src/ha_launcher/document_store.rs
+index 7718bb96af..3e5fae350e 100644
+--- a/crates/sunrise-client/src/ha_launcher/document_store.rs
++++ b/crates/sunrise-client/src/ha_launcher/document_store.rs
+@@ -72,17 +72,17 @@ fn resolve(home: &Path, id: &str) -> io::Result<PathBuf> {
+             home.join("profiles").join(format!("profile-{profile}"))
+         };
+         let (folder, label) = match parts.next() {
+-            Some("mods") => ("sunrise-mods", "Mods"),
+-            Some("packs") => ("resourcepacks", "Resource Packs"),
++            Some("mods") => ("sunrise-mods", "模组"),
++            Some("packs") => ("resourcepacks", "资源包"),
+             Some("shaders") => ("shaderpacks", "Shader Packs"),
+-            Some("worlds") => ("saves", "Worlds"),
+-            Some("configuration") => ("", "Configuration"),
++            Some("worlds") => ("saves", "世界"),
++            Some("configuration") => ("", "配置"),
+             _ => return Err(invalid()),
+         };
+         (root.join(folder), label)
+     };
+     let tail: Vec<_> = parts.collect();
+-    let configuration = label == "Configuration";
++    let configuration = label == "配置";
+     if configuration && !tail.is_empty() && (tail.len() != 1 || !CONFIG_FILES.contains(&tail[0])) {
+         return Err(invalid());
+     }
+@@ -125,10 +125,10 @@ pub const PROTECTED_SYSTEM_NAMES: &[&str] = &[
+ 
+ pub const FM_ROOT_DIRS: &[(&str, &str)] = &[
+     ("", "Root"),
+-    ("saves", "Worlds"),
+-    ("sunrise-mods", "Mods"),
+-    ("resourcepacks", "Packs"),
+-    ("shaderpacks", "Shaders"),
++    ("saves", "世界"),
++    ("sunrise-mods", "模组"),
++    ("resourcepacks", "整合包"),
++    ("shaderpacks", "光影"),
+     ("controls", "Controls"),
+     ("screenshots", "Shots"),
+     ("performance", "Reports"),
+@@ -290,7 +290,7 @@ pub fn classify_entry_kind(path: &Path, is_dir: bool) -> String {
+         Some("jsonl") => "Telemetry Log (.jsonl)".into(),
+         Some("toml") => "TOML Config (.toml)".into(),
+         Some("txt" | "cfg" | "properties") => "Text Config (.txt)".into(),
+-        Some("dat" | "mca" | "mcr") => "World Data".into(),
++        Some("dat" | "mca" | "mcr") => "世界数据".into(),
+         Some(ext) => format!("{} File (.{ext})", ext.to_ascii_uppercase()),
+         None => "File".into(),
+     }
+@@ -298,7 +298,7 @@ pub fn classify_entry_kind(path: &Path, is_dir: bool) -> String {
+ 
+ pub fn format_timestamp_utc(secs: u64) -> String {
+     if secs == 0 {
+-        return "Unknown".into();
++        return "未知".into();
+     }
+     let days = secs / 86_400;
+     let rem = secs % 86_400;
+@@ -592,7 +592,7 @@ pub fn fm_paste(
+     dest_rel_dir: &str,
+ ) -> Result<usize, String> {
+     if sources.is_empty() {
+-        return Err("Clipboard is empty.".into());
++        return Err("剪贴板为空。".into());
+     }
+     let dest_dir = resolve_fm_path(home, profile_root, dest_rel_dir)?;
+     let dest_meta = fs::symlink_metadata(&dest_dir).map_err(|e| e.to_string())?;
+@@ -657,7 +657,7 @@ pub fn fm_details(
+         .file_name()
+         .and_then(|s| s.to_str())
+         .unwrap_or(if clean.is_empty() {
+-            "Profile Root"
++            "配置根目录"
+         } else {
+             clean
+         })
+diff --git a/crates/sunrise-client/src/ha_launcher/documents.rs b/crates/sunrise-client/src/ha_launcher/documents.rs
+index 2bdb7e89dd..a470860c3d 100644
+--- a/crates/sunrise-client/src/ha_launcher/documents.rs
++++ b/crates/sunrise-client/src/ha_launcher/documents.rs
+@@ -157,7 +157,7 @@ pub fn begin_appearance(
+         picker_failed("Android document picker is unavailable");
+         return Err("Android document picker is unavailable".into());
+     }
+-    notice("Choose a skin or cape PNG", false);
++    notice("选择皮肤或披风 PNG", false);
+     Ok(())
+ }
+ 
+@@ -182,7 +182,7 @@ pub fn begin_into_dir(target_dir: PathBuf) -> std::result::Result<(), String> {
+         picker_failed("Android document picker is unavailable");
+         return Err("Android document picker is unavailable".into());
+     }
+-    notice("Choose a file to import into this folder", false);
++    notice("选择要导入此文件夹的文件", false);
+     Ok(())
+ }
+ 
+@@ -253,11 +253,11 @@ pub fn document_result(
+         .request
+         .take();
+     let Some(pending) = pending else {
+-        notice("Import interrupted. Choose the file again.", false);
++        notice("导入中断，请重新选择文件。", false);
+         return;
+     };
+     if result != -1 || uri.is_null() {
+-        notice("Import cancelled", false);
++        notice("导入已取消", false);
+         return;
+     }
+     let setup = (|| -> jni::errors::Result<_> {
+@@ -338,7 +338,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
+             output.sync_all()?;
+             drop(output);
+             if CANCEL.load(Ordering::Relaxed) {
+-                return Err("Import cancelled".into());
++                return Err("导入已取消".into());
+             }
+             let dest =
+                 crate::ha_launcher::document_store::unique_destination_path(&target_dir, &name)?;
+@@ -369,12 +369,12 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
+             .take(crate::ha_launcher::skins::MAX_IMPORT_BYTES as u64 + 1)
+             .read_to_end(&mut bytes)?;
+         if CANCEL.load(Ordering::Relaxed) {
+-            return Err("Import cancelled".into());
++            return Err("导入已取消".into());
+         }
+         let mut library = crate::ha_launcher::skins::library::Library::load(&request.home)?;
+         library.import(&request.home, &name, kind, &bytes)?;
+         notice(
+-            "PNG added to the local gallery. Select it to apply locally.",
++            "PNG 已加入本地相册，选中即可在本地应用。",
+             false,
+         );
+         return Ok(());
+@@ -433,7 +433,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
+         if request.kind == Kind::Mods && sunrise_mod_package::horizon::holds(&staged) {
+             sunrise_mod_package::horizon::adopt(&staged)?;
+         }
+-        notice("Checking archive...", false);
++        notice("正在检查压缩包…", false);
+         let native_shader = content_files::validate(&staged, request.kind, &name, || {
+             CANCEL.load(Ordering::Relaxed)
+         })?;
+@@ -466,7 +466,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
+             return Err("Package has an invalid ID or filename".into());
+         }
+         if CANCEL.load(Ordering::Relaxed) {
+-            return Err("Import cancelled".into());
++            return Err("导入已取消".into());
+         }
+         let target = dir.join(name);
+         if target.exists() {
+@@ -532,7 +532,7 @@ pub fn resolve(choice: Choice) {
+     };
+     if matches!(choice, Choice::Cancel) {
+         let _ = std::fs::remove_file(c.staged);
+-        notice("Import cancelled", false);
++        notice("导入已取消", false);
+         return;
+     }
+     let result = (|| -> Result<()> {
+@@ -584,7 +584,7 @@ pub fn resolve(choice: Choice) {
+     })();
+     match result {
+         Ok(()) => imported(
+-            "Import completed. Enable it in Installed or game settings.",
++            "导入完成，在「已安装」或游戏设置里启用。",
+             c.kind,
+         ),
+         Err(e) => {
+@@ -599,7 +599,7 @@ pub fn cancel() {
+     if conflict() {
+         resolve(Choice::Cancel);
+     } else {
+-        notice("Import cancelled", false);
++        notice("导入已取消", false);
+     }
+ }
+ pub fn tap(x: f32, y: f32) -> bool {
+@@ -644,19 +644,19 @@ pub fn draw_ui(ui: &mut Ui<'_>) {
+                 .to_string_lossy()
+                 .into_owned(),
+             if c.kind == Kind::Mods {
+-                vec![("Replace", Choice::Replace), ("Cancel", Choice::Cancel)]
++                vec![("替换", Choice::Replace), ("取消", Choice::Cancel)]
+             } else {
+                 vec![
+-                    ("Keep both", Choice::KeepBoth),
+-                    ("Replace", Choice::Replace),
+-                    ("Cancel", Choice::Cancel),
++                    ("都保留", Choice::KeepBoth),
++                    ("替换", Choice::Replace),
++                    ("取消", Choice::Cancel),
+                 ]
+             },
+         )
+     } else {
+         (
+             s.toast.as_ref().map(|v| v.0.clone()).unwrap_or_default(),
+-            vec![("Cancel", Choice::Cancel)],
++            vec![("取消", Choice::Cancel)],
+         )
+     };
+     let w = 440.0f32.min(ui.w - 24.0);
+@@ -677,9 +677,9 @@ pub fn draw_ui(ui: &mut Ui<'_>) {
+         y + 12.0,
+         color::TEXT,
+         if s.conflict.is_some() {
+-            "File exists"
++            "文件已存在"
+         } else {
+-            "Importing file"
++            "正在导入文件"
+         },
+     );
+     let name = ui.fit_text(Face::Regular, 16.0, &name, w - 24.0);
+diff --git a/crates/sunrise-client/src/ha_launcher/gallery.rs b/crates/sunrise-client/src/ha_launcher/gallery.rs
+index 1974f7b189..8944c7221a 100644
+--- a/crates/sunrise-client/src/ha_launcher/gallery.rs
++++ b/crates/sunrise-client/src/ha_launcher/gallery.rs
+@@ -69,7 +69,7 @@ fn save_file(file: &Path, report: bool) -> std::result::Result<(), String> {
+             .l()?;
+         let legacy_dir = if sdk <= 28 {
+             let pictures =
+-                JObject::from(env.new_string(if report { "Download" } else { "Pictures" })?);
++                JObject::from(env.new_string(if report { "下载" } else { "Pictures" })?);
+             let dir = env
+                 .call_static_method(
+                     "android/os/Environment",
+@@ -307,7 +307,7 @@ fn write(request: Request) -> Result<String> {
+                 "Screenshot"
+             },
+             if request.report {
+-                "Download"
++                "下载"
+             } else {
+                 "Pictures"
+             }
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher.rs b/crates/sunrise-client/src/ha_launcher/launcher.rs
+index a63e821c15..2747f06b51 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -432,7 +432,7 @@ impl Launcher {
+         // account that owns the game, Play opens the sign-in instead of the game.
+         if !crate::accounts::has_owner() {
+             self.error = Some(
+-                "Sign in with a Microsoft account that owns Minecraft: Java Edition to play."
++                "用拥有 Minecraft: Java 版的微软账户登录后游玩。"
+                     .into(),
+             );
+             self.login.refresh_status();
+diff --git a/crates/sunrise-client/src/ha_launcher/login.rs b/crates/sunrise-client/src/ha_launcher/login.rs
+index 6647f38ffd..263d55ac57 100644
+--- a/crates/sunrise-client/src/ha_launcher/login.rs
++++ b/crates/sunrise-client/src/ha_launcher/login.rs
+@@ -97,9 +97,9 @@ impl Login {
+                 format!("Already signed in as {name} · {}", self.provider_name())
+             }
+             (Some(name), false) => format!("Sign-in required for {name}"),
+-            _ if self.pending() => "Signing in...".into(),
++            _ if self.pending() => "正在登录…".into(),
+             _ if !offline_name.trim().is_empty() => format!("Offline: {offline_name}"),
+-            _ => "Offline / Sign in".into(),
++            _ => "离线 / 登录".into(),
+         }
+     }
+ 
+@@ -225,7 +225,7 @@ impl Login {
+                 .remove_when_idle(account::store(), &a.key())
+                 .and_then(|_| accounts.save())
+             {
+-                Ok(()) => "Signed out. Offline play is available.".into(),
++                Ok(()) => "已退出登录，可离线游玩。".into(),
+                 Err(e) => e,
+             };
+         }
+@@ -234,9 +234,9 @@ impl Login {
+     pub fn copy_code(&mut self) {
+         if let Some(SignInState::Code(code)) = &self.state {
+             self.message = if crate::ha_launcher::platform::copy_login_code(&code.user_code) {
+-                "Code copied. Paste it on the Microsoft page.".into()
++                "代码已复制，请粘贴到微软页面。".into()
+             } else {
+-                "Could not copy the code. Try again.".into()
++                "复制代码失败，请重试。".into()
+             };
+         }
+     }
+@@ -364,7 +364,7 @@ impl Login {
+         ui.border(x, y, w, h, 26.0, login_border());
+ 
+         let (title, subtitle): (&str, String) = if self.providers {
+-            ("Accounts", "Choose how you want to play".into())
++            ("账户", "选择你想怎么玩".into())
+         } else if self.choosing {
+             let line = if let Some(name) = &self.profile {
+                 if self.signed_in {
+@@ -373,17 +373,17 @@ impl Login {
+                     format!("Sign in required for {name}")
+                 }
+             } else {
+-                "Choose an account or play offline".into()
++                "选择账户，或离线游玩".into()
+             };
+-            ("Your accounts", line)
++            ("你的账户", line)
+         } else if self.ely {
+             (
+-                "Ely.by account",
+-                "Credentials go only to authserver.ely.by".into(),
++                "Ely.by 账户",
++                "凭据只发送给 authserver.ely.by".into(),
+             )
+         } else if self.offline {
+             (
+-                "Offline profile",
++                "离线档案",
+                 "A local name for single-player and LAN".into(),
+             )
+         } else {
+@@ -394,9 +394,9 @@ impl Login {
+                     format!("Sign in to use {name}")
+                 }
+             } else {
+-                "Xbox and Minecraft profile".into()
++                "Xbox 与 Minecraft 档案".into()
+             };
+-            ("Microsoft account", line)
++            ("微软账户", line)
+         };
+         if !self.providers {
+             let back = [x + 16.0, y + 16.0, 38.0, 38.0];
+@@ -465,7 +465,7 @@ impl Login {
+             for (i, (label, note, action, mark)) in [
+                 (
+                     "Microsoft",
+-                    "Xbox and Minecraft",
++                    "Xbox 与 Minecraft",
+                     Action::MicrosoftAccount,
+                     "M",
+                 ),
+@@ -527,7 +527,7 @@ impl Login {
+                 ui,
+                 targets,
+                 [x + 20.0, footer_y, w - 40.0, 42.0],
+-                "Close",
++                "关闭",
+                 Action::CloseLogin,
+                 false,
+             );
+@@ -538,7 +538,7 @@ impl Login {
+             let row_h = ((footer_y - content_y - 26.0) / 4.0).clamp(36.0, 56.0);
+             let offline_current = self.profile.is_none();
+             let offline_label = if offline_name.trim().is_empty() {
+-                "Offline player"
++                "离线玩家"
+             } else {
+                 offline_name
+             };
+@@ -547,7 +547,7 @@ impl Login {
+                 targets,
+                 [x + 20.0, content_y, w - 40.0, row_h],
+                 offline_label,
+-                "Offline profile",
++                "离线档案",
+                 offline_current,
+                 Action::SelectOffline,
+             );
+@@ -600,7 +600,7 @@ impl Login {
+                 ui,
+                 targets,
+                 [after, footer_y, add_w, 38.0],
+-                "Add account",
++                "添加账户",
+                 Action::AddAccount,
+                 false,
+             );
+@@ -608,7 +608,7 @@ impl Login {
+                 ui,
+                 targets,
+                 [after + add_w + 8.0, footer_y, rest - add_w - 8.0, 38.0],
+-                "Done",
++                "完成",
+                 Action::CloseLogin,
+                 true,
+             );
+@@ -619,24 +619,24 @@ impl Login {
+             for (i, (name, label, value, secret, placeholder)) in [
+                 (
+                     "ely_username",
+-                    "Username or email",
++                    "用户名或邮箱",
+                     self.username.as_str(),
+                     false,
+-                    "Username or email",
++                    "用户名或邮箱",
+                 ),
+                 (
+                     "ely_password",
+-                    "Password",
++                    "密码",
+                     self.password.as_str(),
+                     true,
+-                    "Password",
++                    "密码",
+                 ),
+                 (
+                     "ely_otp",
+-                    "Two-factor code",
++                    "两步验证码",
+                     self.otp.as_str(),
+                     true,
+-                    "Optional",
++                    "可选",
+                 ),
+             ]
+             .into_iter()
+@@ -666,7 +666,7 @@ impl Login {
+                     ui,
+                     targets,
+                     [x + 20.0, footer_y, w - 40.0, 42.0],
+-                    "Done editing",
++                    "完成编辑",
+                     Action::FinishNameEdit,
+                     true,
+                 );
+@@ -689,9 +689,9 @@ impl Login {
+                 targets,
+                 [x + 20.0, footer_y, w - 40.0, 42.0],
+                 if self.pending() {
+-                    "Signing in..."
++                    "正在登录…"
+                 } else {
+-                    "Sign in to Ely.by"
++                    "登录 Ely.by"
+                 },
+                 Action::SubmitEly,
+                 true,
+@@ -700,7 +700,7 @@ impl Login {
+                 ui,
+                 targets,
+                 [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
+-                "Back to accounts",
++                "返回账户",
+                 Action::Account,
+                 false,
+             );
+@@ -714,9 +714,9 @@ impl Login {
+                 content_y,
+                 w - 40.0,
+                 58.0,
+-                "Player name",
++                "玩家名称",
+                 offline_name,
+-                "Enter a name",
++                "输入名称",
+                 focused,
+             );
+             targets.push(([x + 20.0, content_y, w - 40.0, 58.0], Action::Field("name")));
+@@ -741,7 +741,7 @@ impl Login {
+                     ui,
+                     targets,
+                     [x + 20.0, footer_y, w - 40.0, 42.0],
+-                    "Done editing",
++                    "完成编辑",
+                     Action::FinishNameEdit,
+                     true,
+                 );
+@@ -759,7 +759,7 @@ impl Login {
+                 ui,
+                 targets,
+                 [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
+-                "Back to accounts",
++                "返回账户",
+                 Action::Account,
+                 false,
+             );
+@@ -844,7 +844,7 @@ impl Login {
+                 ui,
+                 targets,
+                 [x + 20.0, row_y, half, 38.0],
+-                "Copy code",
++                "复制代码",
+                 Action::CopyLoginCode,
+                 false,
+             );
+@@ -852,21 +852,21 @@ impl Login {
+                 ui,
+                 targets,
+                 [x + 32.0 + half, row_y, half, 38.0],
+-                "Open browser",
++                "打开浏览器",
+                 Action::LoginLink,
+                 false,
+             );
+             row_y += 46.0;
+         } else {
+             let text = if self.signed_in {
+-                "Your account is saved on this device. Sessions renew automatically."
++                "账户已保存在本机，会话会自动续期。"
+             } else {
+                 "You sign in inside Microsoft's browser; this app never sees your password."
+             };
+             row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, text, login_muted(), 2) + 8.0;
+         }
+         let message = if matches!(&self.state, Some(SignInState::Starting)) {
+-            "Requesting a sign-in code..."
++            "正在请求登录代码…"
+         } else {
+             self.message.as_str()
+         };
+@@ -884,13 +884,13 @@ impl Login {
+             );
+         }
+         let (label, action) = if matches!(&self.state, Some(SignInState::Code(_))) {
+-            ("Copy code and open browser", Action::LoginLink)
++            ("复制代码并打开浏览器", Action::LoginLink)
+         } else if self.pending() {
+-            ("Restart browser sign-in", Action::SignIn)
++            ("重新开始浏览器登录", Action::SignIn)
+         } else if self.signed_in {
+-            ("Switch Microsoft account", Action::SignIn)
++            ("切换微软账户", Action::SignIn)
+         } else {
+-            ("Sign in with browser", Action::SignIn)
++            ("用浏览器登录", Action::SignIn)
+         };
+         button(
+             ui,
+@@ -910,11 +910,11 @@ impl Login {
+             false,
+         );
+         let (second_label, second_action) = if self.pending() {
+-            ("Cancel", Action::CancelLogin)
++            ("取消", Action::CancelLogin)
+         } else if self.profile.is_some() {
+-            ("Sign out", Action::SignOut)
++            ("退出登录", Action::SignOut)
+         } else {
+-            ("Back", Action::Account)
++            ("返回", Action::Account)
+         };
+         button(
+             ui,
+diff --git a/crates/sunrise-client/src/ha_launcher/mod.rs b/crates/sunrise-client/src/ha_launcher/mod.rs
+index 5036799b65..ad0879374c 100644
+--- a/crates/sunrise-client/src/ha_launcher/mod.rs
++++ b/crates/sunrise-client/src/ha_launcher/mod.rs
+@@ -168,12 +168,12 @@ pub mod client {
+             ];
+             pub fn label(self) -> &'static str {
+                 match self {
+-                    Self::Metadata => "Checking Minecraft version",
+-                    Self::Download => "Downloading game resources and sound",
+-                    Self::Extract => "Unpacking verified files",
+-                    Self::WorldData => "Preparing worlds and registries",
+-                    Self::Controls => "Downloading touch controls",
+-                    Self::Finalize => "Finishing installation",
++                    Self::Metadata => "正在检查 Minecraft 版本",
++                    Self::Download => "正在下载游戏资源与声音",
++                    Self::Extract => "正在解包已校验的文件",
++                    Self::WorldData => "正在准备世界与注册表",
++                    Self::Controls => "正在下载触控布局",
++                    Self::Finalize => "正在完成安装",
+                 }
+             }
+         }
+diff --git a/crates/sunrise-client/src/ha_launcher/platform.rs b/crates/sunrise-client/src/ha_launcher/platform.rs
+index bc74b1e138..0b2df11b28 100644
+--- a/crates/sunrise-client/src/ha_launcher/platform.rs
++++ b/crates/sunrise-client/src/ha_launcher/platform.rs
+@@ -526,7 +526,7 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
+             && u.fragment().is_none()
+     });
+     if !fixed && !authorize && !verification {
+-        return Err("Unexpected Microsoft sign-in URL.".into());
++        return Err("微软登录地址异常。".into());
+     }
+     crate::ha_launcher::APP.with(|slot| {
+         let app = slot.borrow();
+diff --git a/crates/sunrise-client/src/ha_launcher/port_net.rs b/crates/sunrise-client/src/ha_launcher/port_net.rs
+index d31f63f622..c9da9e74df 100644
+--- a/crates/sunrise-client/src/ha_launcher/port_net.rs
++++ b/crates/sunrise-client/src/ha_launcher/port_net.rs
+@@ -103,7 +103,7 @@ fn follow(
+             return Ok(Some(response));
+         }
+         let location = response
+-            .header("Location")
++            .header("位置")
+             .ok_or("Redirect without Location")?;
+         current = checked_url(
+             current.join(location).map_err(|e| e.to_string())?.as_str(),
+diff --git a/crates/sunrise-client/src/ha_launcher/skins/cloud.rs b/crates/sunrise-client/src/ha_launcher/skins/cloud.rs
+index 3763c7491b..92b2228746 100644
+--- a/crates/sunrise-client/src/ha_launcher/skins/cloud.rs
++++ b/crates/sunrise-client/src/ha_launcher/skins/cloud.rs
+@@ -43,9 +43,9 @@ fn official_snapshot(value: &Value) -> Snapshot {
+                     title: v["alias"]
+                         .as_str()
+                         .unwrap_or(if key == "skins" {
+-                            "Current Microsoft skin"
++                            "当前微软皮肤"
+                         } else {
+-                            "Official cape"
++                            "官方披风"
+                         })
+                         .into(),
+                     url: v["url"].as_str()?.into(),
+@@ -77,13 +77,13 @@ fn response(result: Result<ureq::Response, ureq::Error>) -> Result<Value, String
+             }
+         }
+         Err(ureq::Error::Status(401 | 403, _)) => {
+-            Err("Sign in again before changing your cloud appearance.".into())
++            Err("更改云端外观前请重新登录。".into())
+         }
+         Err(ureq::Error::Status(429, _)) => {
+-            Err("The profile service is busy. Try again later.".into())
++            Err("档案服务繁忙，请稍后再试。".into())
+         }
+         Err(_) => Err(
+-            "Could not contact the profile service. Your local gallery is still available.".into(),
++            "连不上档案服务，本地相册仍可用。".into(),
+         ),
+     }
+ }
+@@ -104,7 +104,7 @@ pub fn fetch_account_capes(
+     root: &Path,
+ ) -> Result<(Vec<Texture>, Option<PathBuf>), String> {
+     if secrets.provider() != Provider::Microsoft {
+-        return Err("Sign in to Microsoft to manage account capes.".into());
++        return Err("登录微软账户以管理账户披风。".into());
+     }
+     let mut capes = microsoft_snapshot(PROFILE, secrets)?.capes;
+     capes.retain_mut(|cape| match texture_url(&cape.url) {
+@@ -124,7 +124,7 @@ pub fn fetch_account_capes(
+ 
+ pub fn fetch(account: &Account, secrets: &Secrets, root: &Path) -> Result<Cache, String> {
+     if account.provider != secrets.provider() {
+-        return Err("Account and session providers do not match.".into());
++        return Err("账户与会话的提供方不一致。".into());
+     }
+     let snapshot = match account.provider {
+         Provider::Microsoft => microsoft_snapshot(PROFILE, secrets)?,
+@@ -233,7 +233,7 @@ fn upload_skin_at(
+     model: Model,
+ ) -> Result<(), String> {
+     if account.provider != secrets.provider() {
+-        return Err("Account and session providers do not match.".into());
++        return Err("账户与会话的提供方不一致。".into());
+     }
+     if account.provider != Provider::Microsoft {
+         return Err("Ely.by cloud skins are managed on ely.by; its public API does not expose skin uploads.".into());
+@@ -271,7 +271,7 @@ fn activate_cape_at(
+     id: Option<&str>,
+ ) -> Result<(), String> {
+     if account.provider != secrets.provider() {
+-        return Err("Account and session providers do not match.".into());
++        return Err("账户与会话的提供方不一致。".into());
+     }
+     if account.provider != Provider::Microsoft {
+         return Err(
+@@ -370,14 +370,14 @@ mod tests {
+                     _ => {
+                         assert!(first.starts_with("GET /profile "));
+                         let state = if index == 4 { "ACTIVE" } else { "INACTIVE" };
+-                        (200,serde_json::json!({"capes":[{"id":"owned","alias":"Owned cape","url":"https://textures.minecraft.net/texture/abc","state":state}]}).to_string())
++                        (200,serde_json::json!({"capes":[{"id":"owned","alias":"已拥有披风","url":"https://textures.minecraft.net/texture/abc","state":state}]}).to_string())
+                     }
+                 };
+                 write!(stream,"HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+             }
+         });
+         let account: Account = serde_json::from_value(
+-            serde_json::json!({"uuid":"0123456789abcdef0123456789abcdef","name":"Player"}),
++            serde_json::json!({"uuid":"0123456789abcdef0123456789abcdef","name":"玩家"}),
+         )
+         .unwrap();
+         let secrets:Secrets=serde_json::from_value(serde_json::json!({"refresh_token":"fake-refresh","minecraft_token":"fake-microsoft-token","minecraft_expires_at":9999999999u64,"xuid":null,"owns":true})).unwrap();
+diff --git a/crates/sunrise-client/src/ha_launcher/skins/library.rs b/crates/sunrise-client/src/ha_launcher/skins/library.rs
+index 603d9ac004..51eb537ff9 100644
+--- a/crates/sunrise-client/src/ha_launcher/skins/library.rs
++++ b/crates/sunrise-client/src/ha_launcher/skins/library.rs
+@@ -148,7 +148,7 @@ impl Library {
+         kind: Kind,
+     ) -> Result<(), String> {
+         if !self.entries.iter().any(|e| e.id == id && e.kind == kind) {
+-            return Err("Choose an image from your gallery.".into());
++            return Err("从相册选择一张图片。".into());
+         }
+         let selection = self.selections.entry(account_key.into()).or_default();
+         match kind {
+@@ -234,7 +234,7 @@ mod tests {
+             .write_to(&mut png, image::ImageFormat::Png)
+             .unwrap();
+         let id = library
+-            .import(&root, "Cape", Kind::Cape, png.get_ref())
++            .import(&root, "披风", Kind::Cape, png.get_ref())
+             .unwrap();
+         library
+             .select(&root, "offline:Player", &id, Kind::Cape)
+diff --git a/crates/sunrise-client/src/ha_launcher/wardrobe.rs b/crates/sunrise-client/src/ha_launcher/wardrobe.rs
+index 698e176b71..75ded9afc9 100644
+--- a/crates/sunrise-client/src/ha_launcher/wardrobe.rs
++++ b/crates/sunrise-client/src/ha_launcher/wardrobe.rs
+@@ -231,7 +231,7 @@ impl Wardrobe {
+                     }
+                     self.cache = cache;
+                     self.note =
+-                        "Cloud profile synchronized. Local overrides are kept separate.".into();
++                        "云端档案已同步，本地覆盖单独保存。".into();
+                     self.preview();
+                 }
+                 Err(error) => self.note = error,
+@@ -256,7 +256,7 @@ impl Wardrobe {
+                 .library
+                 .select(&self.root, &self.key, &entry.id, entry.kind)
+             {
+-                Ok(()) => "Applied locally. The account's cloud profile is unchanged.".into(),
++                Ok(()) => "已在本地应用，账户云端档案未改动。".into(),
+                 Err(error) => error,
+             };
+             self.selection_changed_at = Some(std::time::Instant::now());
+@@ -269,7 +269,7 @@ impl Wardrobe {
+         }
+         self.note =
+             match crate::ha_launcher::documents::begin_appearance(self.root.clone(), self.kind()) {
+-                Ok(()) => "Choose a PNG image in Android Files.".into(),
++                Ok(()) => "在 Android 文件中选择一张 PNG 图片。".into(),
+                 Err(error) => error,
+             };
+     }
+@@ -285,9 +285,9 @@ impl Wardrobe {
+             selection.skin = None;
+         }
+         self.note = if self.provider.is_some() {
+-            "Using the account's cloud appearance. No cloud changes were made."
++            "正在使用账户的云端外观，云端未改动。"
+         } else {
+-            "Local override cleared. Using the default appearance."
++            "已清除本地覆盖，使用默认外观。"
+         }
+         .into();
+         self.save();
+@@ -317,7 +317,7 @@ impl Wardrobe {
+             return;
+         }
+         let Some(provider) = self.provider else {
+-            self.note = "Offline appearance is local to this installation.".into();
++            self.note = "离线外观只对本安装生效。".into();
+             return;
+         };
+         if provider == Provider::Ely && action.is_some() {
+@@ -346,7 +346,7 @@ impl Wardrobe {
+             _ => None,
+         };
+         if matches!(action, Some(CloudAction::Upload)) && selection.skin.is_none() {
+-            self.note = "Select a local skin before uploading to your Microsoft profile.".into();
++            self.note = "上传到微软档案前请先选一个本地皮肤。".into();
+             return;
+         }
+         if matches!(action, Some(CloudAction::Cape(_))) && cape.is_none() {
+@@ -354,11 +354,11 @@ impl Wardrobe {
+         }
+         let (sender, receiver) = mpsc::channel();
+         self.worker = Some(receiver);
+-        self.note = "Contacting account service...".into();
++        self.note = "正在连接账户服务…".into();
+         std::thread::spawn(move || {
+             let result = (|| {
+                 let (account, secrets) = Login::session(&id)?
+-                    .ok_or("Sign in before synchronizing your cloud appearance.")?;
++                    .ok_or("同步云端外观前请先登录。")?;
+                 if account.key() != key {
+                     return Err("The selected account changed. Open the gallery again.".into());
+                 }
+@@ -366,7 +366,7 @@ impl Wardrobe {
+                     Some(CloudAction::Upload) => {
+                         let path = Library::image(
+                             &root,
+-                            selection.skin.as_deref().ok_or("Select a skin first.")?,
++                            selection.skin.as_deref().ok_or("请先选择一个皮肤。")?,
+                         )?;
+                         cloud::upload_skin(
+                             &account,
+@@ -604,7 +604,7 @@ impl Wardrobe {
+             x,
+             top,
+             theme.text_primary,
+-            "Skins & Capes Studio",
++            "皮肤与披风工作室",
+         );
+         let subtitle = ui.fit_text(
+             Face::Regular,
+@@ -612,7 +612,7 @@ impl Wardrobe {
+             if self.capes {
+                 "Preview 3D capes, manage local cape overrides, or activate cloud account capes."
+             } else {
+-                "Inspect your 3D character model, switch arm styles, and manage local or cloud skins."
++                "查看 3D 角色模型、切换手臂样式，管理本地或云端皮肤。"
+             },
+             w,
+         );
+@@ -648,8 +648,8 @@ impl Wardrobe {
+         ui.border(x, tabs_y, w, 38.0, 12.0, theme.border);
+         let tw = (w - 8.0) * 0.5;
+         for (i, (lbl, is_cape, active)) in [
+-            (format!("Skins ({skin_count})"), false, !self.capes),
+-            (format!("Capes ({cape_count})"), true, self.capes),
++            (format!("皮肤（{skin_count}）"), false, !self.capes),
++            (format!("披风（{cape_count}）"), true, self.capes),
+         ]
+         .into_iter()
+         .enumerate()
+@@ -712,14 +712,14 @@ impl Wardrobe {
+         // Top-left status badge inside studio card
+         let badge_txt = if self.capes {
+             if selection.hide_cape {
+-                "Cape Hidden"
++                "披风已隐藏"
+             } else {
+                 "3D Cape View"
+             }
+         } else if model == Model::Slim {
+-            "Slim (3px Arms)"
++            "纤细（3px 手臂）"
+         } else {
+-            "Classic (4px Arms)"
++            "经典（4px 手臂）"
+         };
+         let badge_w = (ui.measure(Face::SemiBold, 9.5, badge_txt) + 16.0).min(preview_w * 0.55);
+         ui.rounded(
+@@ -787,9 +787,9 @@ impl Wardrobe {
+                 ],
+                 theme.text_muted,
+                 if self.default_worker.is_some() {
+-                    "Loading default skin..."
++                    "正在加载默认皮肤…"
+                 } else {
+-                    "Default skin unavailable offline"
++                    "离线时无法使用默认皮肤"
+                 },
+             );
+         }
+@@ -835,9 +835,9 @@ impl Wardrobe {
+                 targets,
+                 [px, primary_toggle_y, preview_w, 34.0],
+                 if selection.hide_cape {
+-                    "Cape Visibility: Hidden (Tap to Show)"
++                    "披风可见性：隐藏（点按显示）"
+                 } else {
+-                    "Cape Visibility: Shown (Tap to Hide)"
++                    "披风可见性：显示（点按隐藏）"
+                 },
+                 Action::WardrobeHideCape,
+                 !selection.hide_cape,
+@@ -848,9 +848,9 @@ impl Wardrobe {
+                 targets,
+                 [px, primary_toggle_y, preview_w, 34.0],
+                 if model == Model::Slim {
+-                    "Arm Model: Alex / Slim (3px)"
++                    "手臂模型：Alex / 纤细（3px）"
+                 } else {
+-                    "Arm Model: Steve / Classic (4px)"
++                    "手臂模型：Steve / 经典（4px）"
+                 },
+                 Action::WardrobeModel,
+                 false,
+@@ -876,18 +876,18 @@ impl Wardrobe {
+                 .unwrap_or_else(|| "Active Local Override".into())
+         } else if self.capes {
+             if selection.hide_cape {
+-                "Cape Hidden Locally".into()
++                "披风已在本地隐藏".into()
+             } else if let Some(c) = self.cache.snapshot.capes.iter().find(|c| c.active) {
+                 format!("Active Cloud Cape: {}", c.title)
+             } else if self.provider.is_some() {
+-                "Account Cloud Cape".into()
++                "账户云端披风".into()
+             } else {
+-                "No Cape Equipped".into()
++                "未装备披风".into()
+             }
+         } else if self.provider.is_some() {
+-            format!("Cloud Profile ({})", self.name)
++            format!("云端档案（{}）", self.name)
+         } else {
+-            "Default Appearance (Steve / Classic)".into()
++            "默认外观（Steve / 经典）".into()
+         };
+ 
+         let detail_h = 46.0;
+@@ -905,13 +905,13 @@ impl Wardrobe {
+             &fitted_active,
+         );
+         let detail_sub = if self.worker.is_some() {
+-            "Synchronizing with account service..."
++            "正在与账户服务同步…"
+         } else if crate::ha_launcher::documents::busy() {
+-            "Waiting for Android file picker..."
++            "等待 Android 文件选择器…"
+         } else if self.capes {
+-            "Import a 64×32 PNG cape or select below"
++            "导入 64×32 的 PNG 披风，或在下面选择"
+         } else {
+-            "Import a 64×64 PNG skin or select below"
++            "导入 64×64 的 PNG 皮肤，或在下面选择"
+         };
+         let fitted_sub = ui.fit_text(Face::Regular, 9.5, detail_sub, info_w);
+         ui.text(
+@@ -931,9 +931,9 @@ impl Wardrobe {
+             targets,
+             [lx + lw - import_w - 8.0, listtop + 7.0, import_w, 32.0],
+             if self.capes {
+-                "+ Import Cape PNG"
++                "+ 导入披风 PNG"
+             } else {
+-                "+ Import Skin PNG"
++                "+ 导入皮肤 PNG"
+             },
+             Action::WardrobeImport,
+             true,
+@@ -1026,7 +1026,7 @@ impl Wardrobe {
+                 badge,
+             );
+ 
+-            let pill_txt = if is_selected { "Active" } else { "Apply" };
++            let pill_txt = if is_selected { "启用" } else { "应用" };
+             let pill_w = 64.0;
+             let pr = [r[0] + lw - pill_w - 10.0, r[1] + 8.0, pill_w, 26.0];
+             ui.rounded(
+@@ -1123,18 +1123,18 @@ impl Wardrobe {
+                     row + 10.0,
+                     theme.text_primary,
+                     if self.capes {
+-                        "No custom capes in your gallery yet"
++                        "相册里还没有自订披风"
+                     } else {
+-                        "No custom skins in your gallery yet"
++                        "相册里还没有自订皮肤"
+                     },
+                 );
+                 let empty_sub = ui.fit_text(
+                     Face::Regular,
+                     10.0,
+                     if self.capes {
+-                        "Tap '+ Import Cape PNG' above to add a 64×32 cape texture from your device."
++                        "点上面的「+ 导入披风 PNG」，从设备添加 64×32 披风贴图。"
+                     } else {
+-                        "Tap '+ Import Skin PNG' above to add a 64×64 skin texture from your device."
++                        "点上面的「+ 导入皮肤 PNG」，从设备添加 64×64 皮肤贴图。"
+                     },
+                     lw - 28.0,
+                 );
+@@ -1158,9 +1158,9 @@ impl Wardrobe {
+                     targets,
+                     [lx, row, lw, 34.0],
+                     if self.capes {
+-                        "Clear Local Cape Override"
++                        "清除本地披风覆盖"
+                     } else {
+-                        "Reset to Default Appearance Locally"
++                        "在本地恢复默认外观"
+                     },
+                     Action::WardrobeUseCloud,
+                     false,
+@@ -1174,7 +1174,7 @@ impl Wardrobe {
+                     ui,
+                     targets,
+                     [lx, row, half_w, 34.0],
+-                    "Use Cloud Appearance",
++                    "使用云端外观",
+                     Action::WardrobeUseCloud,
+                     false,
+                 );
+@@ -1185,7 +1185,7 @@ impl Wardrobe {
+                     if self.worker.is_some() {
+                         "Syncing Cloud..."
+                     } else {
+-                        "Refresh Cloud Profile"
++                        "刷新云端档案"
+                     },
+                     Action::WardrobeCloud,
+                     false,
+@@ -1199,7 +1199,7 @@ impl Wardrobe {
+                         targets,
+                         [lx, row, lw, 34.0],
+                         if self.provider == Some(Provider::Microsoft) {
+-                            "Upload Selected Skin to Microsoft Profile"
++                            "上传所选皮肤到微软档案"
+                         } else {
+                             "Manage Ely.by Cloud Skin on Website"
+                         },
