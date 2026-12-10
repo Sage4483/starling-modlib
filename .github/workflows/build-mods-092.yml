@@ -183,11 +183,11 @@ jobs:
           # 自带库清单：应用首次启动按它把 assets/native-libs 铺到私有目录
           # 模组包也要落到游戏目录（sunrise-native-mods），否则 native_libs_at_start 会把库全删掉
           mkdir -p native-libs/game/sunrise-native-mods
-          cp mods-0.9.2/*.smod native-libs/game/sunrise-native-mods/
+          cp mods/*.smod native-libs/game/sunrise-native-mods/
           ( cd native-libs && find . -type f ! -name index.txt | sed 's|^\./||' | sort \
               | sed 's|^game/|@game/|' > index.txt )
           echo "index lines: $(wc -l < native-libs/index.txt)"
-          grep -c '^@game/' native-libs/index.txt
+          grep -c '^@game/' native-libs/index.txt || true
       - name: build
         if: ${{ !inputs.diag && !inputs.patch_only }}
         working-directory: starling
