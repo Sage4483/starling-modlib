@@ -1,6 +1,20 @@
 --- a/crates/sunrise-mod-api-gen/src/functions.rs
 +++ b/crates/sunrise-mod-api-gen/src/functions.rs
-@@ -567,6 +567,14 @@
+@@ -552,8 +552,11 @@
+             });
+         }
+     }
+-    // Every function a target can name, by key, with its file and span.
+-    let mut candidates: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
++    // Every function a target can name, by key, with its file and span. One file at a time: the
++    // syntax tree of every file at once costs gigabytes on a widened tree.
++    let mut aliases = Vec::new();
++    let pick_t0 = std::time::Instant::now();
++    let mut pick_seen = 0usize;
+     let files: Vec<(String, String, PathBuf)> = index
+         .crates
+         .values()
+@@ -567,6 +570,14 @@
          .collect();
      for (module, relative, path) in files {
          let prefix = format!("{module}::");
@@ -15,13 +29,16 @@
          if only.is_some_and(|only| !only.iter().any(|key| key.starts_with(&prefix))) {
              continue;
          }
-@@ -586,7 +594,21 @@
+@@ -583,10 +594,21 @@
+             lines: &lines,
+         };
+         let krate = module.split("::").next().unwrap_or_default();
++        let mut candidates: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
          collect(&module, &items, &file, owners.get(krate), &mut candidates);
-     }
-     let mut aliases = Vec::new();
-+    let pick_t0 = std::time::Instant::now();
-+    let mut pick_seen = 0usize;
-     for (key, mut found) in candidates {
+-    }
+-    let mut aliases = Vec::new();
+-    for (key, mut found) in candidates {
++        for (key, mut found) in candidates {
 +        pick_seen += 1;
 +        if pick_seen % 250 == 0 {
 +            eprintln!(
@@ -37,3 +54,11 @@
          let krate = key.split("::").next().unwrap_or_default();
          if only.is_some_and(|only| !only.contains(&key))
              || (layout.domain(krate).is_none() && !marked.contains(&key))
+@@ -635,6 +657,7 @@
+                 );
+             }
+         }
++        }
+     }
+     let (owners, workspace) = source.into_resolve_context()?;
+     for (alias, key, module, name) in aliases {
