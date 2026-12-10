@@ -102,19 +102,17 @@ jobs:
         working-directory: starling
         run: |
           set -ex
-          ( while true; do printf '%s ' "$(date +%H:%M:%S)"; free -m | awk 'NR==2{printf "mem=%sMB avail=%sMB swap_used=%sMB ",$3,$7,$9}'; ps -eo rss,comm --sort=-rss | sed -n 2,3p | tr '\n' ' '; echo; sleep 15; done ) > /tmp/mem.log 2>&1 &
+          ( while true; do echo "sample $(date +%H:%M:%S) $(free -m | awk 'NR==2{printf \"used=%sMB avail=%sMB swapused=%sMB\",$3,$7,$9}') $(ps -eo rss=,comm= --sort=-rss | sed -n 1p | awk '{printf \"top=%sMB/%s\",$1/1024,$2}')"; sleep 15; done ) &
           sampler=$!
           set +e
           staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
-          rc=$?
+          rc=${PIPESTATUS[0]}
           set -e
           kill "$sampler" 2>/dev/null || true
           if [ "$rc" -ne 0 ]; then
             echo "STAGE_EXIT=$rc"
-            echo "--- last memory samples ---"
-            tail -30 /tmp/mem.log || true
             free -h || true
-            sudo dmesg 2>/dev/null | tail -25 || true
+            sudo dmesg 2>/dev/null | tail -20 || true
             exit "$rc"
           fi
           rsync -a --delete --exclude .git --exclude target "$staged/" ./
