@@ -28,38 +28,18 @@ if ! command -v gcc >/dev/null || ! command -v unzip >/dev/null; then
 fi
 
 # ---------------------------------------------------------------- log sync
-sync_log() {
-  while true; do
-    sleep 60
-    [ -n "${GITHUB_TOKEN:-}" ] || continue
-    python3 - "$LOG" "${GITHUB_REPOSITORY:-Sage4483/starling-modlib}" "$GITHUB_TOKEN" <<'PY' >/dev/null 2>&1 || true
-import base64, json, sys, urllib.request
-path, repo, token = sys.argv[1], sys.argv[2], sys.argv[3]
-content = base64.b64encode(open(path, "rb").read()).decode()
-url = f"https://api.github.com/repos/{repo}/contents/ci-build.log"
-def call(method, data=None):
-    req = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data else None,
-                                 headers={"Authorization": f"Bearer {token}",
-                                          "Accept": "application/vnd.github+json",
-                                          "Content-Type": "application/json"})
-    with urllib.request.urlopen(req) as r:
-        return json.load(r)
-sha = None
-try:
-    sha = call("GET").get("sha")
-except Exception:
-    pass
-body = {"message": "ci log", "content": content, "branch": "main"}
-if sha:
-    body["sha"] = sha
-try:
-    call("PUT", body)
-except Exception:
-    pass
-PY
-  done
+# The log leaves the machine the only way this box can reach the outside world: a git push.
+push_log() {
+  cd "$ROOT" || return 0
+  cp -f "$LOG" "$ROOT/ci-build.log" 2>/dev/null || return 0
+  git add -f ci-build.log >/dev/null 2>&1 || return 0
+  git -c user.email=ci@starling.local -c user.name=ci commit -qm "ci log $(date -u +%H:%M:%SZ)" >/dev/null 2>&1
+  git push -f -q origin HEAD:ci-log >/dev/null 2>&1 || true
 }
-sync_log &
+( while true; do sleep 40; push_log; done ) &
+log "start $(date -u)"
+push_log
+log "log channel: $(git rev-parse --short HEAD 2>/dev/null) -> branch ci-log"
 
 # ---------------------------------------------------------------- java 25
 if ! command -v java >/dev/null || ! java -version 2>&1 | grep -q '"25'; then
@@ -173,27 +153,22 @@ APK=$(ls target/android/starling-*.apk | head -1)
 log "done: $APK"
 
 # ---------------------------------------------------------------- get the apk out
-if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
-  python3 - "$APK" "$GITHUB_REPOSITORY" "$GITHUB_TOKEN" <<'PY' || true
-import json, os, sys, urllib.request
-apk, repo, token = sys.argv[1], sys.argv[2], sys.argv[3]
-tag = "ci-" + os.path.basename(apk).replace(".apk", "")
-api = f"https://api.github.com/repos/{repo}"
-def call(url, method="GET", data=None, raw=None):
-    body = raw if raw is not None else (json.dumps(data).encode() if data else None)
-    req = urllib.request.Request(url, method=method, data=body, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "Content-Type": "application/octet-stream" if raw is not None else "application/json"})
-    with urllib.request.urlopen(req) as r:
-        return json.load(r)
-rel = call(f"{api}/releases", "POST", {"tag_name": tag, "name": tag, "body": "codespace build"})
-with open(apk, "rb") as f:
-    data = f.read()
-call(rel["upload_url"].split("{")[0] + "?name=" + os.path.basename(apk), "POST", raw=data)
-print("UPLOADED", tag)
-PY
-fi
+# No ssh reaches this box from the machine that asked for the build, so the artifact
+# leaves the same way the log does: a git push, in slices small enough for one blob.
+log "deliver $(basename "$APK") $(stat -c %s "$APK") bytes"
+push_log
+ART="$ROOT/.artifacts"
+rm -rf "$ART"; mkdir -p "$ART"
+cp "$APK" "$ART/"
+cd "$ART"
+split -b 40M -d "$(basename "$APK")" "$(basename "$APK").part."
+ls -l
+sha256sum "$APK" "$(basename "$APK")".part.* > SHA256SUMS
+cd "$ROOT"
+git add -f .artifacts >/dev/null 2>&1 || true
+git -c user.email=ci@starling.local -c user.name=ci commit -qm "apk $(basename "$APK")" >/dev/null 2>&1 || true
+git push -f -q origin HEAD:ci-artifacts && log "PUSHED_ARTIFACTS" || log "ARTIFACT_PUSH_FAILED"
 
-# Fallback: serve it, so it can be pulled over https from outside.
-log "serving the apk on :8000"
-cd "$(dirname "$APK")" && exec python3 -m http.server 8000
+# keep the box alive so the files are reachable while you collect them
+log "holding for 190 minutes"
+sleep 11400
