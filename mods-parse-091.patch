@@ -1,0 +1,17 @@
+--- a/crates/sunrise-mod-api-gen/src/functions.rs
++++ b/crates/sunrise-mod-api-gen/src/functions.rs
+@@ -567,6 +567,14 @@
+         .collect();
+     for (module, relative, path) in files {
+         let prefix = format!("{module}::");
++        // Only the game crates are indexed wholesale; elsewhere a file matters solely when a
++        // marked target lives under this module. Parsing every file of every crate pulled in by
++        // `load` turns into minutes of `syn` work and gigabytes of ASTs.
++        if layout.domain(module.split("::").next().unwrap_or_default()).is_none()
++            && !marked.iter().any(|target| target.starts_with(&prefix))
++        {
++            continue;
++        }
+         if only.is_some_and(|only| !only.iter().any(|key| key.starts_with(&prefix))) {
+             continue;
+         }
