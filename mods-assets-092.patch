@@ -1,8 +1,8 @@
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
-index 3826d7df27..55c296a564 100644
+index 3826d7df27..1287c06ea4 100644
 --- a/crates/sunrise-client/src/android.rs
 +++ b/crates/sunrise-client/src/android.rs
-@@ -242,6 +242,54 @@ fn library_dir() -> Option<PathBuf> {
+@@ -242,6 +242,68 @@ fn library_dir() -> Option<PathBuf> {
      })
  }
  
@@ -48,6 +48,20 @@ index 3826d7df27..55c296a564 100644
 +        }
 +    }
 +    let _ = std::fs::write(folder.join(".shipped"), &index);
++    // Starling: what the laying did, in the game folder (reachable with the Mods page's Open
++    // Folder) and on the Mods page itself, so a start that opens none of them says why.
++    let mut said = format!(
++        "index: {} line(s), laid: {count}\nfolder: {}\n",
++        index.lines().count(),
++        folder.display()
++    );
++    for entry in ["native-mods.json", "libappleskin.so", "sunrise-native-mods/appleskin/sunrise-mod.toml"].iter() {
++        let path = folder.join(entry);
++        said.push_str(&format!("{entry}: {}\n", if path.is_file() { "yes" } else { "no" }));
++    }
++    if let Some(home) = std::env::var_os("SUNRISE_HOME") {
++        let _ = std::fs::write(std::path::PathBuf::from(home).join("starling-native-libs.txt"), &said);
++    }
 +    logcat(
 +        log::Level::Info,
 +        &format!("Starling: {count} shipped native mod file(s) in {}", folder.display()),
@@ -57,7 +71,7 @@ index 3826d7df27..55c296a564 100644
  /// A file of the APK's assets/, whole.
  fn asset(name: &str) -> Option<Vec<u8>> {
      let name = std::ffi::CString::new(name).ok()?;
-@@ -1765,6 +1813,7 @@ pub fn main(app: AndroidApp, hooks: Start) {
+@@ -1765,6 +1827,7 @@ pub fn main(app: AndroidApp, hooks: Start) {
      sunrise_protocol::set_name_servers(dns_servers);
      let _ = ARGS.set(args.clone());
      let _ = APP.set(app);
@@ -65,3 +79,39 @@ index 3826d7df27..55c296a564 100644
      // Starling: before the settings or the launcher read their start markers.
      let _ = sunrise_client::graphics::EXIT_AFTER.set(exit_after);
      if !in_game {
+diff --git a/crates/sunrise-client/src/android_lib.rs b/crates/sunrise-client/src/android_lib.rs
+index 41810e87b8..cf3ee615f3 100644
+--- a/crates/sunrise-client/src/android_lib.rs
++++ b/crates/sunrise-client/src/android_lib.rs
+@@ -176,6 +176,13 @@ fn native_libraries(
+             Ok(opened) => Some(opened),
+             Err(error) => {
+                 sunrise_client::android::warn(&format!("native mods left out: {error}"));
++                // Starling: the reason on the Mods page (native_builds.rs), reachable with Open Folder.
++                if let Some(home) = std::env::var_os("SUNRISE_HOME") {
++                    let _ = std::fs::write(
++                        std::path::PathBuf::from(home).join("starling-native-libs.txt"),
++                        format!("libraries laid, but the game refused them: {error}\n"),
++                    );
++                }
+                 None
+             }
+         }
+--- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
+@@ -1095,6 +1095,15 @@
+         None => tr("starling.mods.native.now_apk", &[&version]),
+     };
+     game.lines.push((said, false));
++    // Starling: what the start laid from the APK's assets (android.rs), when the game opened none
++    // of them: the folder, the files and where they went, so the page says why.
++    if opened.is_empty() {
++        if let Ok(laid) = std::fs::read_to_string(ClientGame::game_dir().join("starling-native-libs.txt")) {
++            for line in laid.lines().filter(|line| !line.trim().is_empty()).take(6) {
++                game.lines.push((format!("· {line}"), false));
++            }
++        }
++    }
+     // The next start's: the chosen build when it loads (NativeMods.chosen), else the APK's with
+     // the libraries of Compile v2, if any.
+     let next_loads = next.clone().filter(|name| loads(name, &version));
