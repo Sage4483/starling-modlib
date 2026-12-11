@@ -1,0 +1,20 @@
+diff --git a/crates/sunrise-sim/src/entities.rs b/crates/sunrise-sim/src/entities.rs
+--- a/crates/sunrise-sim/src/entities.rs
++++ b/crates/sunrise-sim/src/entities.rs
+@@ -2382,12 +2382,11 @@
+             _ => [0.5, 1.975, 1.7775],
+         }
+     }
+-    /// EntityType.ARMOR_STAND dimensions (0.5 x 1.975F, half for small).
++    /// `Entity.getBoundingBox` over `ArmorStand.getDefaultDimensions`: a marker's
++    /// box is empty, so a projectile's target list never meets one.
+     pub fn bounds(&self) -> Aabb {
+-        let s = if self.small { 0.5 } else { 1.0 };
+-        // EntityDimensions.makeBoundingBox adds the float height, widened
+-        // (halving it for the small stand is exact).
+-        let (w, h) = (0.25 * s, f64::from(1.975_f32) * s);
++        let [w, h, _] = self.default_dimensions();
++        let (w, h) = (f64::from(w) / 2.0, f64::from(h));
+         let p = self.core.position;
+         let vanilla = Aabb::new(
+             Vec3::new(p.x - w, p.y, p.z - w),

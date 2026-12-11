@@ -1,0 +1,27 @@
+diff --git a/crates/sunrise-sim/src/projectiles.rs b/crates/sunrise-sim/src/projectiles.rs
+--- a/crates/sunrise-sim/src/projectiles.rs
++++ b/crates/sunrise-sim/src/projectiles.rs
+@@ -1629,15 +1629,16 @@
+                     options.push(lo);
+                 }
+             }
++            // `Direction.getRandom` runs first on every call, before the branch:
++            // the options list only supplies the index of a second draw.
+             let mut pick = self.bullet_random(6) as u8;
+             if options.is_empty() {
+-                // One draw, then the scan from it: `(j + k) % 6`, first empty wins.
+-                for k in 1..6u8 {
+-                    if w.empty(step(pick)) {
+-                        break;
+-                    }
+-                    pick = (pick + 1) % 6;
+-                    let _ = k;
++                // Five redraws at most, each its own draw; a blocked last draw
++                // stands, so the bullet never leaves without a direction.
++                let mut attempts = 5;
++                while !w.empty(step(pick)) && attempts > 0 {
++                    pick = self.bullet_random(6) as u8;
++                    attempts -= 1;
+                 }
+             } else {
+                 pick = options[self.bullet_random(options.len() as i32) as usize];

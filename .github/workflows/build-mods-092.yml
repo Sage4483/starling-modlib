@@ -67,6 +67,8 @@ jobs:
           git apply --verbose "$GITHUB_WORKSPACE/bugfix-091.patch"
           git apply --verbose "$GITHUB_WORKSPACE/hazard-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/bullet-rng-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/bullet-path-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/armorstand-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/spawn-order-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/mods-shipped-091.patch"
           git apply --verbose "$GITHUB_WORKSPACE/mods-assets-092.patch"
