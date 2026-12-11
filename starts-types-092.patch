@@ -1,0 +1,63 @@
+diff --git a/crates/sunrise-mod-vocab/src/world/types.rs b/crates/sunrise-mod-vocab/src/world/types.rs
+--- a/crates/sunrise-mod-vocab/src/world/types.rs
++++ b/crates/sunrise-mod-vocab/src/world/types.rs
+@@ -2432,6 +2432,59 @@
+     }
+ }
+ 
++/// One piece of a structure start (`StructurePiece`), named by its type.
++#[non_exhaustive]
++#[derive(sunrise_mod_api_macros::Wire)]
++pub struct StructurePieceInfo {
++    /// The piece's bounding box, corners inclusive.
++    pub min: [i32; 3],
++    /// The piece's bounding box, corners inclusive.
++    pub max: [i32; 3],
++}
++
++/// A structure start with the box it occupies and the pieces it is built from
++/// (`StructureStart.getBoundingBox()` and `getPieces()`).
++#[non_exhaustive]
++#[derive(sunrise_mod_api_macros::Wire)]
++pub struct StructureStartInfo {
++    /// Registry id of the structure.
++    pub structure: String,
++    /// Where the start's chunk sits, in blocks (`getChunkPos().getMinBlockX/Z`, y 0).
++    pub chunk: [i32; 3],
++    /// The start's whole bounding box, corners inclusive.
++    pub min: [i32; 3],
++    /// The start's whole bounding box, corners inclusive.
++    pub max: [i32; 3],
++    /// Every piece, in the start's order.
++    pub pieces: Vec<StructurePieceInfo>,
++}
++
++impl StructurePieceInfo {
++    /// One piece's box.
++    pub fn new(min: [i32; 3], max: [i32; 3]) -> Self {
++        Self { min, max }
++    }
++}
++
++impl StructureStartInfo {
++    /// One start with its box and pieces.
++    pub fn new(
++        structure: String,
++        chunk: [i32; 3],
++        min: [i32; 3],
++        max: [i32; 3],
++        pieces: Vec<StructurePieceInfo>,
++    ) -> Self {
++        Self {
++            structure,
++            chunk,
++            min,
++            max,
++            pieces,
++        }
++    }
++}
++
+ /// Why a server-wide game rule read was refused.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
+ #[non_exhaustive]

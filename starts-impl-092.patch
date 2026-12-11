@@ -1,0 +1,69 @@
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs b/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs
+--- a/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs
+@@ -236,6 +236,65 @@
+         self.native_structures_at(level, pos, structure, false)
+     }
+ 
++    /// Every start of `structure` whose box overlaps the chunk rectangle, with its pieces.
++    pub(in crate::game) fn level_structure_starts_in_chunks(
++        &self,
++        level: LevelRef,
++        chunks: [i32; 4],
++        structure: &str,
++    ) -> Option<Vec<mod_api::StructureStartInfo>> {
++        let world = self.native_level_world(level)?;
++        let names = self.structure_names(&normalized_selector(structure));
++        let active = level.dimension() == self.common.dim.key();
++        let locator = if active {
++            self.common.end.locator()
++        } else {
++            self.server.levels.0.parked_locator_of(level.dimension_id())
++        }?;
++        let wanted = |id: &str| names.iter().any(|name| name == id);
++        let mut out: Vec<mod_api::StructureStartInfo> = Vec::new();
++        for cx in chunks[0]..=chunks[2] {
++            for cz in chunks[1]..=chunks[3] {
++                let Some(chunk) = world.chunks.get(&(cx, cz)) else {
++                    continue;
++                };
++                for (id, (sx, sz)) in &chunk.structure_refs {
++                    if !wanted(id) {
++                        continue;
++                    }
++                    for start in locator.starts_at(*sx, *sz) {
++                        if start.name != **id {
++                            continue;
++                        }
++                        let b = start.bounding_box;
++                        if out
++                            .iter()
++                            .any(|s| s.structure == start.name && s.min == b.min && s.max == b.max)
++                        {
++                            continue;
++                        }
++                        let pieces = start
++                            .pieces
++                            .iter()
++                            .map(|p| {
++                                let pb = p.bounding_box();
++                                mod_api::StructurePieceInfo::new(pb.min, pb.max)
++                            })
++                            .collect();
++                        out.push(mod_api::StructureStartInfo::new(
++                            start.name.clone(),
++                            [sx << 4, 0, sz << 4],
++                            b.min,
++                            b.max,
++                            pieces,
++                        ));
++                    }
++                }
++            }
++        }
++        Some(out)
++    }
++
+     /// The structures `structure` names whose start reaches `pos` from the loaded chunk's
+     /// references: inside a piece where `piece`, inside the start's box otherwise.
+     fn native_structures_at(

@@ -1,0 +1,22 @@
+diff --git a/crates/sunrise-mod-vocab/src/host/level_worldgen.rs b/crates/sunrise-mod-vocab/src/host/level_worldgen.rs
+--- a/crates/sunrise-mod-vocab/src/host/level_worldgen.rs
++++ b/crates/sunrise-mod-vocab/src/host/level_worldgen.rs
+@@ -59,6 +59,18 @@
+         structure: &str,
+     ) -> Option<Vec<String>>;
+     /// Side: server.
++    /// Every structure start whose bounding box overlaps the chunk rectangle
++    /// `chunks` = `[min_cx, min_cz, max_cx, max_cz]`, with the start's own box and the boxes of
++    /// its pieces (`StructureStart.getBoundingBox()`, `getPieces()`). Reads the loaded chunks'
++    /// structure references only: never loads or generates chunks, and a chunk that is not
++    /// loaded is skipped. None for a stale level or a client.
++    fn level_structure_starts_in_chunks(
++        &self,
++        level: LevelRef,
++        chunks: [i32; 4],
++        structure: &str,
++    ) -> Option<Vec<StructureStartInfo>>;
++    /// Side: server.
+     /// The biome id selected by `LevelReader.getBiome` and this level's biome zoom.
+     /// Reads an active or parked server level. None for a
+     /// stale handle or an unloaded selected noise column. Never generates or loads chunks.
