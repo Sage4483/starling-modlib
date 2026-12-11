@@ -1,0 +1,61 @@
+--- a/crates/horizon-client/src/lan/hub.rs
++++ b/crates/horizon-client/src/lan/hub.rs
+@@ -2545,6 +2545,26 @@
+         }
+     }
+ 
++    /// A fake player has no client to press Respawn: once its body has left the level it leaves
++    /// the player list too, so its name is free again for the next `/player <name> spawn`.
++    pub fn drop_dead_fakes(&mut self) -> Vec<Guest> {
++        let mut gone = Vec::new();
++        let mut i = self.guests.len();
++        while i > 0 {
++            i -= 1;
++            let dead = {
++                let g = &self.guests[i];
++                g.is_fake() && g.dead && g.death_time >= 20
++            };
++            if !dead {
++                continue;
++            }
++            self.guests.update(i, |g| g.quiet_leave = true);
++            gone.push(self.remove_guest(i, "the fake player died"));
++        }
++        gone
++    }
++
+     /// The starts and stops of tracking the guests had since the last call
+     /// are kept in `native_tracking`.
+     pub fn collect_tracking(&mut self) {
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -535,6 +535,19 @@
+         self.guest_combat.remove(&guest.conn);
+     }
+ 
++    /// The bodies of fake players that died have left the level; their guests go with them, so
++    /// the player list loses them and their names can be summoned again.
++    pub(in crate::game) fn remove_dead_fakes(&mut self) {
++        let Some(mut host) = self.lan.take() else {
++            return;
++        };
++        let gone = host.hub.drop_dead_fakes();
++        for guest in &gone {
++            self.cleanup_fake_player(&mut host, guest);
++        }
++        self.lan = Some(host);
++    }
++
+     /// Remove a fake without treating it as a disconnect or saving it.
+     pub(super) fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
+         if self.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
+--- a/crates/horizon-client/src/game/network/lan_actions/tick.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/tick.rs
+@@ -254,6 +254,7 @@
+                 game.native_player_tick_post(mod_api::__private::PlayerTickPostCall { player })
+             });
+         }
++        self.remove_dead_fakes();
+     }
+ 
+     /// Only listeners pay for a guest swap; reuse the loop's resolved index.
