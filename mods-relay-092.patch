@@ -1,0 +1,61 @@
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+@@ -254,11 +254,11 @@
+     let Ok(index) = String::from_utf8(index) else {
+         return;
+     };
+-    let folder = private.join("native-libs");
+-    if std::fs::read_to_string(folder.join(".shipped")).is_ok_and(|laid| laid == index) {
+-        return;
+-    }
+-    let mut count = 0;
++    // The index names the files, so it is the same list in every build: a marker made of it alone
++    // would keep the libraries of an older APK forever. Hash the shipped bytes instead, so a new
++    // build lays its own libraries over the old ones.
++    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
++    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+     for line in index.lines() {
+         let line = line.trim();
+         if line.is_empty() || line.starts_with('#') || line.contains("..") {
+@@ -267,6 +267,19 @@
+         let Some(bytes) = asset(&format!("native-libs/{line}")) else {
+             continue;
+         };
++        for byte in &bytes {
++            hash ^= u64::from(*byte);
++            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
++        }
++        files.push((line.to_owned(), bytes));
++    }
++    let stamp = format!("{index}\n# files {} hash {hash:016x}", files.len());
++    let folder = private.join("native-libs");
++    if std::fs::read_to_string(folder.join(".shipped")).is_ok_and(|laid| laid == stamp) {
++        return;
++    }
++    let mut count = 0;
++    for (line, bytes) in &files {
+         // Starling: `@game/` is the game folder (the mod packages its Mods page has to list for the
+         // libraries to open), everything else the app's own files.
+         let path = match line.strip_prefix("@game/") {
+@@ -279,17 +292,18 @@
+         if let Some(parent) = path.parent() {
+             let _ = std::fs::create_dir_all(parent);
+         }
+-        if std::fs::write(&path, &bytes).is_ok() {
++        if std::fs::write(&path, bytes).is_ok() {
+             count += 1;
+         }
+     }
+-    let _ = std::fs::write(folder.join(".shipped"), &index);
++    let _ = std::fs::write(folder.join(".shipped"), &stamp);
+     // Starling: what the laying did, in the game folder (reachable with the Mods page's Open
+     // Folder) and on the Mods page itself, so a start that opens none of them says why.
+     let mut said = format!(
+-        "index: {} line(s), laid: {count}\nfolder: {}\n",
++        "index: {} line(s), laid: {count}\nfolder: {}\nstamp: {}\n",
+         index.lines().count(),
+-        folder.display()
++        folder.display(),
++        stamp.lines().last().unwrap_or("")
+     );
+     for entry in ["native-mods.json", "libappleskin.so", "sunrise-native-mods/appleskin/sunrise-mod.toml"].iter() {
+         let path = folder.join(entry);
