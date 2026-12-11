@@ -1,0 +1,51 @@
+--- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+@@ -433,7 +433,17 @@
+         }
+     }
+     pub(super) fn player_view(&self) -> Option<PlayerView> {
+-        if self.lan_acting_fake {
++        self.player_view_of(false)
++    }
++    /// The same view for a body the mobs may target: a fake player's too, which the plain
++    /// view leaves out because a body a mod drives has no client of its own. A mob's own
++    /// tick has to see it or the bot stands in the level untouchable, with every hostile
++    /// mob walking past it.
++    pub(super) fn player_view_for_mobs(&self) -> Option<PlayerView> {
++        self.player_view_of(true)
++    }
++    fn player_view_of(&self, allow_fake: bool) -> Option<PlayerView> {
++        if self.lan_acting_fake && !allow_fake {
+             return None;
+         }
+         let p = self.player.as_ref()?;
+--- a/crates/horizon-client/src/game/network/lan_mobs.rs
++++ b/crates/horizon-client/src/game/network/lan_mobs.rs
+@@ -182,7 +182,7 @@
+             .hub
+             .guests
+             .iter()
+-            .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.is_fake())
++            .filter(|g| host.hub.here(g) && g.loaded && !g.dead)
+             .map(|g| {
+                 let moved = [0, 1, 2].map(|k| g.position[k] - g.previous_position[k]);
+                 (g.conn, g.uuid, moved)
+@@ -190,7 +190,7 @@
+             .collect();
+         let mut views = Vec::new();
+         for (conn, uuid, moved) in conns {
+-            if let Some(Some(v)) = self.as_guest(conn, |g| g.player_view()) {
++            if let Some(Some(v)) = self.as_guest(conn, |g| g.player_view_for_mobs()) {
+                 views.push((conn, guest_view(v, uuid, moved)));
+             }
+         }
+@@ -208,9 +208,6 @@
+             .guests
+             .iter()
+             .find(|g| g.conn == conn)?;
+-        if guest.is_fake() {
+-            return None;
+-        }
+         let uuid = horizon_client::lan::playerdata::uuid_ints(guest.uuid);
+         let id = u32::try_from(guest.entity_id).ok()?;
+         Some((uuid, id))
