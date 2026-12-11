@@ -1,0 +1,17 @@
+diff --git a/crates/sunrise-gameplay/src/game/entities/minecarts_ops_server.rs b/crates/sunrise-gameplay/src/game/entities/minecarts_ops_server.rs
+--- a/crates/sunrise-gameplay/src/game/entities/minecarts_ops_server.rs
++++ b/crates/sunrise-gameplay/src/game/entities/minecarts_ops_server.rs
+@@ -258,7 +258,12 @@
+                         .bool_at(sunrise_game_data::gamerules::vanilla::ENTITY_DROPS)
+                     {
+                         self.spawn_item_own(self.cart_drop(kind, id), at, 10);
+-                        self.drop_vehicle_contents(at, &vec![None; slots]);
++                        // The cargo leaves from the block the cart came from (the rail under
++                        // it), not from the cell it died in: a cart burned against a lava
++                        // cauldron drops its own item into the cauldron's column and spills
++                        // the contents one block lower, so the two never share a column.
++                        let spill = [at[0], at[1] - 1.0, at[2]];
++                        self.drop_vehicle_contents(spill, &vec![None; slots]);
+                         // ...and angers the piglins that see the player who broke it.
+                         self.cart_destroy_angers(hit, kind);
+                     }
