@@ -1,0 +1,155 @@
+diff --git a/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs b/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs
+--- a/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs
++++ b/crates/sunrise-gameplay-common/src/game/entities/minecarts.rs
+@@ -127,6 +127,9 @@
+     /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
+     /// it up (`InsideBlockEffectType.FREEZE`), a cart never melts it.
+     pub ticks_frozen: i32,
++    /// `Entity.remainingFireTicks` (`Fire` in its save): a cart burns in fire
++    /// and in a lava cauldron like every entity, and `baseTick` spends it.
++    pub fire_ticks: i32,
+     pub items: Vec<Option<ItemStack>>,
+     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
+     /// stays between ticks (it sets the push's length), only saving drops it.
+@@ -425,6 +428,7 @@
+             damage: 0.0,
+             no_gravity: false,
+             ticks_frozen: 0,
++            fire_ticks: 0,
+             items: vec![None; kind.slots()],
+             fuel: 0,
+             push: Vec3::ZERO,
+@@ -629,10 +633,10 @@
+                 map.insert(JavaString::from(k), v);
+             };
+             put("FlippedRotation", Tag::Byte(i8::from(self.flipped)));
+-            // AbstractMinecart saves firstTick as HasTicked. A cart never burns:
+-            // Entity.move sets -getFireImmuneTicks(), 0 for all but players.
++            // AbstractMinecart saves firstTick as HasTicked.
+             put("HasTicked", Tag::Byte(i8::from(self.first_tick)));
+-            put("Fire", Tag::Short(0));
++            // Entity.addAdditionalSaveData: a cart burns like any entity.
++            put("Fire", Tag::Short(self.fire_ticks as i16));
+             // addAdditionalSaveData: the offset only off its default, the state only when set.
+             if let Some(offset) = self.custom_offset
+                 && f64::from(offset) != default_display_offset(self.kind)
+@@ -745,6 +749,7 @@
+         // Entity.load: OnGround and fall_distance, as saved.
+         (c.ground.on_ground, c.fall_distance) = sunrise_sim::entity_nbt::ground_from_nbt(tag);
+         c.ticks_frozen = crate::game::boats_common::saved_ticks_frozen(tag);
++        c.fire_ticks = int("Fire").map_or(0, |v| v as i32);
+         c.flipped = flag("FlippedRotation", false);
+         c.first_tick = flag("HasTicked", false);
+         if kind.slots() > 0 {
+diff --git a/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs b/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs
+--- a/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs
++++ b/crates/sunrise-gameplay/src/game/entities/minecarts_server.rs
+@@ -457,8 +457,8 @@
+     /// `lavaHurt` twice a tick in lava: from `LavaFluid.entityInside` in the
+     /// behaviour's `applyEffectsFromBlocks`, then from `AbstractMinecart.tick`'s
+     /// own `isInLava`. The second breaks the cart, or primes a TNT minecart
+-    /// (`MinecartTNT.destroy` for a fire source). A cart has no `baseTick`,
+-    /// so the fire `lavaIgnite` lights never burns it.
++    /// (`MinecartTNT.destroy` for a fire source). The fire `lavaHurt` lights
++    /// is spent by `cart_fire_tick`, `Entity.baseTick` for a cart.
+     pub(in crate::game::server_side) fn cart_lava_tick(&mut self, id: u32, slot: usize) {
+         for _ in 0..2 {
+             let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
+@@ -482,9 +482,9 @@
+     /// a cart has no `baseTick` to spend the fire `lavaIgnite` lights it with,
+     /// but the block's own hurt still lands every tick, as it does for items.
+     /// A cauldron's lava is no fluid state, so `cart_lava_tick` never sees it.
+-    pub(in crate::game::server_side) fn cart_block_hazard_tick(&mut self, id: u32, slot: usize) {
++    pub(in crate::game::server_side) fn cart_block_hazard_tick(&mut self, id: u32, slot: usize) -> bool {
+         let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
+-            return;
++            return false;
+         };
+         let bounds = self.common.entities.carts[i].bounds();
+         // The deepest fire in reach wins, as for items.
+@@ -495,22 +495,46 @@
+         let cactus = self.cactus_contact(bounds);
+         let cauldron = self.lava_cauldron_contact(bounds);
+         if fire > 0.0 {
+-            self.cart_hazard_hit(id, slot, fire, true);
++            // `BaseFireBlock.fireIgnite`: igniteForSeconds(8), never shortening.
++            self.common.entities.carts.update(i, |c| c.fire_ticks = c.fire_ticks.max(160));
++            if self.cart_hazard_hit(id, slot, fire, true) {
++                return true;
++            }
+         }
+-        if cactus {
+-            self.cart_hazard_hit(id, slot, 1.0, false);
++        if cactus && self.cart_hazard_hit(id, slot, 1.0, false) {
++            return true;
+         }
+         if cauldron {
+-            self.cart_hazard_hit(id, slot, 4.0, true);
++            // `Entity.lavaHurt`: 4.0 and 15 seconds of fire, like the fluid.
++            self.common.entities.carts.update(i, |c| c.fire_ticks = c.fire_ticks.max(300));
++            if self.cart_hazard_hit(id, slot, 4.0, true) {
++                return true;
++            }
+         }
++        false
+     }
+     /// One hazard's hurt, looked up afresh: the one before it may have broken
+-    /// the cart and moved the ones behind it.
+-    fn cart_hazard_hit(&mut self, id: u32, slot: usize, damage: f32, fire: bool) {
++    /// the cart and moved the ones behind it. True when it broke the cart.
++    fn cart_hazard_hit(&mut self, id: u32, slot: usize, damage: f32, fire: bool) -> bool {
+         let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
+-            return;
++            return false;
+         };
+-        self.hurt_cart(i, damage, false, fire, CartHit::default());
++        self.hurt_cart_result(i, damage, false, fire, CartHit::default())
++    }
++    /// `Entity.baseTick` for a cart: a burning cart takes 1 fire damage every
++    /// 20 ticks (none in lava) and burns a tick down, so fire a block started
++    /// keeps burning it after it leaves. True when the fire broke it.
++    pub(in crate::game::server_side) fn cart_fire_tick(&mut self, id: u32, slot: usize) -> bool {
++        let Some(i) = cart_at(&self.common.entities.carts, id, slot) else {
++            return false;
++        };
++        if self.common.entities.carts[i].fire_ticks <= 0 {
++            return false;
++        }
++        let burn = self.common.entities.carts[i].fire_ticks % 20 == 0
++            && !self.in_lava(self.common.entities.carts[i].bounds());
++        self.common.entities.carts.update(i, |c| c.fire_ticks -= 1);
++        burn && self.cart_hazard_hit(id, slot, 1.0, true)
+     }
+     /// `AbstractMinecart.getMaxSpeed`: the behavior's, which a furnace
+     /// minecart cuts (`MinecartFurnace.getMaxSpeed`).
+@@ -1866,9 +1890,12 @@
+                 hint = i + 1;
+                 let p = self.common.entities.carts[i].core.position;
+                 if ticking(p.x.floor() as i32, p.z.floor() as i32) {
++                    // `Entity.baseTick` burns a lit cart before anything else.
++                    self.cart_fire_tick(id, i);
+                     self.cart_lava_tick(id, i);
+                     // `Entity.checkInsideBlocks` is for every entity: a cart
+-                    // burns in fire and is pricked by a cactus whatever its kind.
++                    // burns in fire or a lava cauldron and is pricked by a
++                    // cactus, whatever its kind.
+                     self.cart_block_hazard_tick(id, i);
+                 }
+             }
+diff --git a/crates/sunrise-gameplay/src/game/entities/boats/mod.rs b/crates/sunrise-gameplay/src/game/entities/boats/mod.rs
+--- a/crates/sunrise-gameplay/src/game/entities/boats/mod.rs
++++ b/crates/sunrise-gameplay/src/game/entities/boats/mod.rs
+@@ -563,7 +563,12 @@
+             return true;
+         }
+         let bounds = self.common.entities.boats[i].bounds();
+-        self.lava_cauldron_contact(bounds) && self.burn_boat(i, 4.0, "minecraft:lava")
++        if !self.lava_cauldron_contact(bounds) {
++            return false;
++        }
++        // `Entity.lavaHurt`: 4.0 and 15 seconds of fire, as the fluid does.
++        self.common.entities.boats.update(i, |b| b.fire_ticks = b.fire_ticks.max(300));
++        self.burn_boat(i, 4.0, "minecraft:lava")
+     }
+     /// `CactusBlock.entityInside`: the deflated box touches a cactus block.
+     pub(in crate::game::server_side) fn cactus_contact(&self, bb: Aabb) -> bool {
