@@ -1,0 +1,28 @@
+diff --git a/crates/sunrise-gameplay/src/game/blocks/block_ticks.rs b/crates/sunrise-gameplay/src/game/blocks/block_ticks.rs
+--- a/crates/sunrise-gameplay/src/game/blocks/block_ticks.rs
++++ b/crates/sunrise-gameplay/src/game/blocks/block_ticks.rs
+@@ -296,6 +296,10 @@
+             });
+         });
+         sunrise_threads::work::clear_work();
++        // `ServerChunkCache.tickChunks`: raids, then each ticking chunk's natural
++        // spawning and custom spawners, all inside the chunk source's tick —
++        // after the random ticks and before the block events and the entities.
++        self.tick_spawners();
+         laps = sunrise_level::spans::laps();
+         let sent = self.lan_broadcast_changes();
+         laps.lap("tb_broadcast");
+diff --git a/crates/sunrise-gameplay/src/game/mobs/creatures/mod_server.rs b/crates/sunrise-gameplay/src/game/mobs/creatures/mod_server.rs
+--- a/crates/sunrise-gameplay/src/game/mobs/creatures/mod_server.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/creatures/mod_server.rs
+@@ -6622,8 +6622,8 @@
+         self.server.attack_ticks = self.server.attack_ticks.wrapping_add(1);
+         self.refresh_gear_knockback_resistance();
+         self.tick_leads();
+-        // Vanilla's spawning and raids run before ChunkMap.tick.
+-        self.tick_spawners();
++        // Raids and spawning ran in the chunk source's tick (`tick_blocks`),
++        // before the block events and this entity pass.
+         let ticked = sunrise_level::spans::time("tick_creature_entities", || {
+             crate::rng_count::in_consumer(crate::rng_count::Consumer::MobBatch, || {
+                 self.tick_creature_entities()
