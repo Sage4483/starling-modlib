@@ -1,0 +1,51 @@
+diff --git a/crates/sunrise-sim/src/projectiles.rs b/crates/sunrise-sim/src/projectiles.rs
+--- a/crates/sunrise-sim/src/projectiles.rs
++++ b/crates/sunrise-sim/src/projectiles.rs
+@@ -1544,19 +1544,20 @@
+             at,
+             Some(owner),
+         );
++        let seed = match p.kind {
++            ProjectileKind::ShulkerBullet { seed, .. } => seed,
++            _ => 0,
++        };
++        // `Entity.random = RandomSource.create()`: one legacy stream per bullet.
++        p = p.with_entity_random(sunrise_core::random::LegacyRandom::new(seed as i64));
+         p.select_next_move(w, Some(attach_axis));
+         p
+     }
++    /// `ShulkerBullet.selectNextMoveDirection` draws on `this.random`: the
++    /// bullet's own `Entity.random`, a `RandomSource.create()`
++    /// (`LegacyRandomSource`), not a stream of its own.
+     fn bullet_random(&mut self, bound: i32) -> i32 {
+-        let ProjectileKind::ShulkerBullet { seed, .. } = &mut self.kind else {
+-            return 0;
+-        };
+-        // xorshift64*: the bullet's own random stream.
+-        *seed ^= *seed >> 12;
+-        *seed ^= *seed << 25;
+-        *seed ^= *seed >> 27;
+-        let v = seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33;
+-        (v % bound.max(1) as u64) as i32
++        self.random.0.next_int_bound(bound).unwrap_or(0)
+     }
+     fn block_pos(&self) -> [i32; 3] {
+         [
+@@ -1630,10 +1631,13 @@
+             }
+             let mut pick = self.bullet_random(6) as u8;
+             if options.is_empty() {
+-                let mut i = 5;
+-                while !w.empty(step(pick)) && i > 0 {
+-                    pick = self.bullet_random(6) as u8;
+-                    i -= 1;
++                // One draw, then the scan from it: `(j + k) % 6`, first empty wins.
++                for k in 1..6u8 {
++                    if w.empty(step(pick)) {
++                        break;
++                    }
++                    pick = (pick + 1) % 6;
++                    let _ = k;
+                 }
+             } else {
+                 pick = options[self.bullet_random(options.len() as i32) as usize];
