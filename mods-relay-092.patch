@@ -1,4 +1,6 @@
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
 @@ -254,11 +254,11 @@
      let Ok(index) = String::from_utf8(index) else {
          return;
