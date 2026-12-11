@@ -172,6 +172,7 @@ jobs:
         working-directory: starling
         env:
           MODS: ${{ inputs.mods }}
+          SUNRISE_GAME_BUILD_ID: 4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef
         run: |
           set -e
           packages=()
