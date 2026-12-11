@@ -1,0 +1,15 @@
+diff --git a/crates/sunrise-gameplay/src/game/mobs/creatures/projectile_targets_server.rs b/crates/sunrise-gameplay/src/game/mobs/creatures/projectile_targets_server.rs
+--- a/crates/sunrise-gameplay/src/game/mobs/creatures/projectile_targets_server.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/creatures/projectile_targets_server.rs
+@@ -1142,7 +1142,10 @@
+             {
+                 continue;
+             }
+-            if !allows(q.core.id, false) {
++            // A bullet's own `noPhysics` is implied by its kind and has no row in
++            // `persist`, so hand it in as the default: Java's `canHitEntity` tests
++            // `!entity.noPhysics`, which is what keeps two shulker bullets apart.
++            if !allows(q.core.id, q.no_physics(None)) {
+                 continue;
+             }
+             visit(TargetCandidate {

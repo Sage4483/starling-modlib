@@ -73,6 +73,8 @@ jobs:
           git apply --verbose "$GITHUB_WORKSPACE/mods-shipped-091.patch"
           git apply --verbose "$GITHUB_WORKSPACE/mods-assets-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/mods-relay-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/shulker-bullet-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/invsort-092.patch"
           # 汉化：主题字体没有中文字形，四款 Geist 换成 Noto Sans SC 子集
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf crates/sunrise-theme/fonts/Geist-Regular.ttf
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf crates/sunrise-theme/fonts/Geist-Medium.ttf

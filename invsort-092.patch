@@ -1,0 +1,233 @@
+diff --git a/crates/starling-platform/src/invsort.rs b/crates/starling-platform/src/invsort.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/starling-platform/src/invsort.rs
+@@ -0,0 +1,207 @@
++//! 背包整理：容器界面与背包界面的右上角一个按钮，点一下把物品归类、合并、按名字排好。
++//!
++//! Offered as the engine's own container hook ([`sunrise_platform::containers`]): the engine
++//! draws it after the panel's slots and asks it before vanilla reads the click, so the button
++//! never steals a slot click outside its own rect.
++
++use sunrise_platform::containers::{Button, Click, Container, ContainerHooks, Role, SlotId, Stack};
++use sunrise_platform::hooks::{self, Hooks};
++use sunrise_platform::hud::Canvas;
++
++/// The button's size and the gap from the panel's top right corner, in GUI pixels.
++const WIDTH: f32 = 36.0;
++const HEIGHT: f32 = 14.0;
++const MARGIN: f32 = 4.0;
++
++/// Starling's sort button, registered with the game before it starts.
++pub static HOOKS: Sorter = Sorter;
++
++pub struct Sorter;
++
++impl Hooks for Sorter {
++    fn containers(&self) -> Option<&dyn ContainerHooks> {
++        Some(&SORTER)
++    }
++}
++
++static SORTER: Sorter = Sorter;
++
++impl ContainerHooks for Sorter {
++    fn press(&self, c: &mut dyn Container, _slot: Option<SlotId>, button: Button) -> bool {
++        if button != Button::Left {
++            return false;
++        }
++        let (x, y) = c.cursor();
++        if !inside(c, x, y) {
++            return false;
++        }
++        sort(c);
++        true
++    }
++
++    fn draw(&self, c: &dyn Container, canvas: &mut dyn Canvas) {
++        if !sortable(c).iter().any(|_| true) {
++            return;
++        }
++        let panel = c.panel();
++        let x = panel.width - WIDTH - MARGIN;
++        let y = MARGIN;
++        canvas.fill(x, y, WIDTH, HEIGHT, 0xB0_2A2A2A);
++        canvas.fill(x, y, WIDTH, 1.0, 0x60_FFFFFF);
++        let label = "整理";
++        let text_x = x + (WIDTH - canvas.text_width(label)) / 2.0;
++        canvas.text(text_x, y + 3.0, label, 0xFF_FFFFFF, true);
++    }
++}
++
++fn inside(c: &dyn Container, x: f32, y: f32) -> bool {
++    let panel = c.panel();
++    let left = panel.width - WIDTH - MARGIN;
++    x >= left && x <= left + WIDTH && y >= MARGIN && y <= MARGIN + HEIGHT
++}
++
++/// The slots this button arranges: the open container's own, then the player's own.
++fn sortable(c: &dyn Container) -> Vec<SlotId> {
++    c.slots()
++        .into_iter()
++        .filter(|s| matches!(s.role, Role::Storage | Role::Inventory | Role::Hotbar))
++        .map(|s| s.id)
++        .collect()
++}
++
++/// Merges stacks of one kind, then puts the kinds in name order.
++fn sort(c: &mut dyn Container) {
++    if c.carried().is_some() {
++        return;
++    }
++    let slots = sortable(c);
++    if slots.len() < 2 {
++        return;
++    }
++    let mut guard = 0;
++    merge(c, &slots, &mut guard);
++    let Some(empty) = slots.iter().copied().find(|s| c.stack(*s).is_none()) else {
++        return;
++    };
++    order(c, &slots, empty);
++}
++
++/// Fills the earlier stack of each kind from the later ones, leaving the rest where it was.
++fn merge(c: &mut dyn Container, slots: &[SlotId], guard: &mut usize) {
++    for i in 0..slots.len() {
++        loop {
++            let Some(from) = c.stack(slots[i]) else {
++                break;
++            };
++            if from.count >= from.max {
++                break;
++            }
++            let mut moved = false;
++            for j in (i + 1)..slots.len() {
++                let Some(to) = c.stack(slots[j]) else {
++                    continue;
++                };
++                if to.kind != from.kind || to.count == 0 {
++                    continue;
++                }
++                *guard += 1;
++                if *guard > 512 {
++                    return;
++                }
++                if !click(c, slots[i], Click::Pick { right: false }) {
++                    return;
++                }
++                if !click(c, slots[j], Click::Pick { right: false }) {
++                    let _ = click(c, slots[i], Click::Pick { right: false });
++                    return;
++                }
++                // Whatever the target could not take goes back to where it came from.
++                let _ = click(c, slots[i], Click::Pick { right: false });
++                moved = true;
++                if c.carried().is_some() {
++                    return;
++                }
++                break;
++            }
++            if !moved {
++                break;
++            }
++        }
++    }
++}
++
++/// Puts the stacks in name order, swapping through one empty slot.
++fn order(c: &mut dyn Container, slots: &[SlotId], empty: SlotId) {
++    let mut guard = 0;
++    loop {
++        // The order as it should be: by item id, the fuller stack first.
++        let mut wanted: Vec<Option<(String, u32)>> = slots
++            .iter()
++            .map(|s| c.stack(*s).map(|st: Stack| (st.item.clone(), st.count)))
++            .collect();
++        wanted.sort_by(|a, b| match (a, b) {
++            (None, None) => std::cmp::Ordering::Equal,
++            (None, Some(_)) => std::cmp::Ordering::Greater,
++            (Some(_), None) => std::cmp::Ordering::Less,
++            (Some((ia, ca)), Some((ib, cb))) => ia.cmp(ib).then(cb.cmp(ca)),
++        });
++        let mut fixed = true;
++        for (i, want) in wanted.iter().enumerate() {
++            if guard > 256 {
++                break;
++            }
++            let here = c.stack(slots[i]).map(|s| (s.item, s.count));
++            if here == *want {
++                continue;
++            }
++            let Some(want) = want else { continue };
++            // Find the stack that belongs here and swap it in.
++            let Some(j) = (i + 1..slots.len()).find(|&j| {
++                c.stack(slots[j])
++                    .is_some_and(|s| s.item == want.0 && s.count == want.1)
++            }) else {
++                continue;
++            };
++            guard += 1;
++            if !swap(c, slots[i], slots[j], empty) {
++                return;
++            }
++            fixed = false;
++            break;
++        }
++        if fixed {
++            return;
++        }
++    }
++}
++
++/// Exchanges two slots' contents through an empty slot. False if a click was refused, and then
++/// nothing is left on the cursor.
++fn swap(c: &mut dyn Container, a: SlotId, b: SlotId, empty: SlotId) -> bool {
++    let pick = Click::Pick { right: false };
++    if !click(c, a, pick) || !click(c, empty, pick) {
++        return false;
++    }
++    if !click(c, b, pick) {
++        let _ = click(c, empty, pick);
++        let _ = click(c, a, pick);
++        return false;
++    }
++    if !click(c, a, pick) {
++        let _ = click(c, a, pick);
++        return false;
++    }
++    if !click(c, empty, pick) || !click(c, b, pick) {
++        return false;
++    }
++    c.carried().is_none()
++}
++
++fn click(c: &mut dyn Container, slot: SlotId, click: Click) -> bool {
++    c.click(slot, click)
++}
++
++/// Registers the button with the game; called from [`crate::register`].
++pub fn register() -> Result<(), hooks::TooLate> {
++    hooks::register(&HOOKS)
++}
+\ No newline at end of file
+diff --git a/crates/starling-platform/src/lib.rs b/crates/starling-platform/src/lib.rs
+--- a/crates/starling-platform/src/lib.rs
++++ b/crates/starling-platform/src/lib.rs
+@@ -10,12 +10,14 @@
+ //! tests refuse it), so every key here is Starling's alone.
+ use sunrise_platform::lang;
+ 
++pub mod invsort;
++
+ /// Starling's lang files, one per language, `en_us` the reference.
+ pub static LANG: &lang::Files = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+ 
+ /// Registers Starling's parts with the game. Before the game starts: a later call is refused.
+-pub fn register() -> [Result<(), sunrise_platform::hooks::TooLate>; 1] {
+-    [lang::register(LANG)]
++pub fn register() -> [Result<(), sunrise_platform::hooks::TooLate>; 2] {
++    [lang::register(LANG), invsort::register()]
+ }
+ 
+ #[cfg(test)]
