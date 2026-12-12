@@ -1,7 +1,7 @@
 diff --git a/crates/starling-platform/src/lib.rs b/crates/starling-platform/src/lib.rs
 --- a/crates/starling-platform/src/lib.rs
 +++ b/crates/starling-platform/src/lib.rs
-@@ -12,7 +12,8 @@
+@@ -10,14 +10,15 @@
  //! tests refuse it), so every key here is Starling's alone.
  use sunrise_platform::lang;
  
@@ -9,7 +9,6 @@ diff --git a/crates/starling-platform/src/lib.rs b/crates/starling-platform/src/
  pub mod invsort;
  
  /// Starling's lang files, one per language, `en_us` the reference.
-@@ -19,8 +20,8 @@
  pub static LANG: &lang::Files = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
  
  /// Registers Starling's parts with the game. Before the game starts: a later call is refused.
