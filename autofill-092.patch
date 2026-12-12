@@ -1,0 +1,21 @@
+diff --git a/crates/starling-platform/src/lib.rs b/crates/starling-platform/src/lib.rs
+--- a/crates/starling-platform/src/lib.rs
++++ b/crates/starling-platform/src/lib.rs
+@@ -10,12 +10,15 @@
+ //! tests refuse it), so every key here is Starling's alone.
+ use sunrise_platform::lang;
+ 
++pub mod autofill;
++pub mod invsort;
++
+ /// Starling's lang files, one per language, `en_us` the reference.
+ pub static LANG: &lang::Files = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+ 
+ /// Registers Starling's parts with the game. Before the game starts: a later call is refused.
+-pub fn register() -> [Result<(), sunrise_platform::hooks::TooLate>; 1] {
+-    [lang::register(LANG)]
++pub fn register() -> [Result<(), sunrise_platform::hooks::TooLate>; 3] {
++    [lang::register(LANG), invsort::register(), autofill::register()]
+ }
+ 
+ #[cfg(test)]

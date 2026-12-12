@@ -1,0 +1,135 @@
+diff --git a/crates/starling-platform/src/autofill.rs b/crates/starling-platform/src/autofill.rs
+--- /dev/null
++++ b/crates/starling-platform/src/autofill.rs
+new file mode 100644
+@@ -0,0 +1,130 @@
++//! 自动补全：合成台、玩家 2×2、切石机的输入格，点一下就用手上的同类物品补满。
++//!
++//! A container hook like the sort button: it draws next to it and only takes a click inside
++//! its own rect. Filling only ever tops up a slot that already holds something — the mod
++//! never guesses what goes into an empty grid slot.
++
++use sunrise_platform::containers::{Button, Click, Container, ContainerHooks, Role, SlotId};
++use sunrise_platform::hooks::{self, Hooks};
++use sunrise_platform::hud::Canvas;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++const WIDTH: f32 = 44.0;
++const HEIGHT: f32 = 14.0;
++const MARGIN: f32 = 4.0;
++/// The sort button's width, so this one sits left of it.
++const SORT_W: f32 = 36.0;
++
++/// Whether the switch is on; once on, every drop of an input stack is topped up again.
++static ON: AtomicBool = AtomicBool::new(false);
++
++pub static HOOKS: Filler = Filler;
++
++pub struct Filler;
++
++impl Hooks for Filler {
++    fn containers(&self) -> Option<&dyn ContainerHooks> {
++        Some(&FILLER)
++    }
++}
++
++static FILLER: Filler = Filler;
++
++impl ContainerHooks for Filler {
++    fn press(&self, c: &mut dyn Container, _slot: Option<SlotId>, button: Button) -> bool {
++        if button != Button::Left {
++            return false;
++        }
++        let (x, y) = c.cursor();
++        let panel = c.panel();
++        let left = panel.width - SORT_W - WIDTH - MARGIN * 2.0;
++        if !(x >= left && x <= left + WIDTH && y >= MARGIN && y <= MARGIN + HEIGHT) {
++            return false;
++        }
++        let now = !ON.load(Ordering::Relaxed);
++        ON.store(now, Ordering::Relaxed);
++        if now {
++            fill(c);
++        }
++        true
++    }
++
++    fn draw(&self, c: &dyn Container, canvas: &mut dyn Canvas) {
++        if inputs(c).is_empty() {
++            return;
++        }
++        let panel = c.panel();
++        let x = panel.width - SORT_W - WIDTH - MARGIN * 2.0;
++        let y = MARGIN;
++        canvas.fill(x, y, WIDTH, HEIGHT, 0xB0_2A2A2A);
++        canvas.fill(x, y, WIDTH, 1.0, 0x60_FFFFFF);
++        let label = if ON.load(Ordering::Relaxed) { "补全 开" } else { "补全 关" };
++        let text_x = x + (WIDTH - canvas.text_width(label)) / 2.0;
++        canvas.text(text_x, y + 3.0, label, 0xFF_FFFFFF, true);
++    }
++}
++
++/// The container's input slots (crafting grid, stonecutter input).
++fn inputs(c: &dyn Container) -> Vec<SlotId> {
++    c.slots()
++        .into_iter()
++        .filter(|s| matches!(s.role, Role::Input))
++        .map(|s| s.id)
++        .collect()
++}
++
++/// Where items come from: the player's own inventory and hotbar.
++fn sources(c: &dyn Container) -> Vec<SlotId> {
++    c.slots()
++        .into_iter()
++        .filter(|s| matches!(s.role, Role::Inventory | Role::Hotbar))
++        .map(|s| s.id)
++        .collect()
++}
++
++/// Tops every input stack up to its maximum from the inventory.
++fn fill(c: &mut dyn Container) {
++    if c.carried().is_some() {
++        return;
++    }
++    let inputs = inputs(c);
++    let sources = sources(c);
++    let mut guard = 0;
++    for slot in inputs {
++        loop {
++            let Some(have) = c.stack(slot) else {
++                break;
++            };
++            if have.count >= have.max {
++                break;
++            }
++            let Some(from) = sources.iter().copied().find(|s| {
++                c.stack(*s)
++                    .is_some_and(|st| st.kind == have.kind && st.count > 0)
++            }) else {
++                break;
++            };
++            guard += 1;
++            if guard > 256 {
++                return;
++            }
++            if !c.click(slot, Click::Pick { right: false }) {
++                return;
++            }
++            if !c.click(from, Click::Pick { right: false }) {
++                let _ = c.click(slot, Click::Pick { right: false });
++                return;
++            }
++            // Whatever would not fit goes back where it came from.
++            let _ = c.click(slot, Click::Pick { right: false });
++            if c.carried().is_some() {
++                return;
++            }
++        }
++    }
++}
++
++/// Registers the button with the game; called from [`crate::register`].
++pub fn register() -> Result<(), hooks::TooLate> {
++    hooks::register(&HOOKS)
++}
