@@ -1,0 +1,160 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs b/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
+index 4d619b5035..b0de43972f 100644
+--- a/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
+@@ -2518,6 +2518,7 @@ impl crate::game::ClientGame<'_> {
+             NativeSettingValue::Choice { index, .. } => mod_api::SettingValue::Choice(*index),
+             NativeSettingValue::Range { value, .. } => mod_api::SettingValue::Range(*value),
+             NativeSettingValue::Color(rgb) => mod_api::SettingValue::Color(*rgb),
++            NativeSettingValue::Button(count) => mod_api::SettingValue::Button(*count),
+         };
+         let Some(handle) = mod_api::__private::setting_key_by_name(&id, &key) else {
+             return;
+@@ -2666,6 +2667,7 @@ pub(in crate::game) fn ui_setting_value(
+             }
+         }
+         (_, SettingValue::Color(rgb)) => NativeSettingValue::Color(rgb),
++        (_, SettingValue::Button(count)) => NativeSettingValue::Button(count),
+         _ => NativeSettingValue::Toggle(false),
+     }
+ }
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 6e8b2624bf..019a7e088e 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -105,6 +105,8 @@ fn mod_setting_label(setting: &crate::mod_list::NativeSetting) -> Text {
+             Text::literal(shown.trim_end_matches('0').trim_end_matches('.'))
+         }
+         V::Color(rgb) => Text::literal(format!("#{rgb:06X}")).with_color(*rgb),
++        // A button shows its label only: pressing it is the whole value.
++        V::Button(_) => Text::literal(""),
+     };
+     Text::option_name_value(tr(&setting.label), value)
+ }
+diff --git a/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs b/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs
+index 8705169db8..85e943674f 100644
+--- a/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs
++++ b/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs
+@@ -160,6 +160,7 @@ fn encode_setting(spec: &SettingSpec, value: SettingValue) -> Result<String, Set
+             | (SettingKind::Choice { .. }, SettingValue::Choice(_))
+             | (SettingKind::Range { .. }, SettingValue::Range(_))
+             | (SettingKind::Color { .. }, SettingValue::Color(_))
++            | (SettingKind::Button, SettingValue::Button(_))
+     );
+     if !kind_matches {
+         return Err(SettingAccessError::WrongKind);
+diff --git a/crates/sunrise-mod-package/src/mod_list.rs b/crates/sunrise-mod-package/src/mod_list.rs
+index a8c5d447d1..62fc6cb9c9 100644
+--- a/crates/sunrise-mod-package/src/mod_list.rs
++++ b/crates/sunrise-mod-package/src/mod_list.rs
+@@ -164,6 +164,9 @@ pub enum NativeSettingValue {
+     },
+     /// A colour, `0xRRGGBB`: a click moves to the next of the sixteen dye colours.
+     Color(u32),
++    /// A push button: a click adds one to this counter, which the mod reads and
++    /// clears. The row shows the label only; nothing is saved between launches.
++    Button(u32),
+ }
+ 
+ /// The sixteen dye colours (`DyeColor.getTextureDiffuseColor`, white to black), a colour
+@@ -188,6 +191,8 @@ impl NativeSettingValue {
+                 *rgb = DYE_COLORS[next % DYE_COLORS.len()];
+             }
+             Self::Range { .. } => {}
++            // The mod clears the counter once it has acted on the press.
++            Self::Button(count) => *count = count.wrapping_add(1),
+         }
+     }
+     /// A range's value as the slider's handle place, 0 to 1; 0 for the other kinds.
+diff --git a/crates/sunrise-mod-vocab/src/content/mod_settings.rs b/crates/sunrise-mod-vocab/src/content/mod_settings.rs
+index af9a826f0b..f1c78ca160 100644
+--- a/crates/sunrise-mod-vocab/src/content/mod_settings.rs
++++ b/crates/sunrise-mod-vocab/src/content/mod_settings.rs
+@@ -40,6 +40,11 @@ pub enum SettingKind {
+         /// The colour before the player changes it.
+         default: u32,
+     },
++    /// A button: the row is a push button the player presses, with no value of
++    /// its own. Each press adds one to the setting's [`SettingValue::Button`]
++    /// counter, which the mod reads and clears; nothing survives a restart
++    /// (the file always keeps `0`).
++    Button,
+ }
+ 
+ /// A setting's value, as the game keeps it and the mod reads it.
+@@ -55,6 +60,9 @@ pub enum SettingValue {
+     Range(f64),
+     /// A colour, `0xRRGGBB`.
+     Color(u32),
++    /// A button's press counter: how many times it was pressed since the mod
++    /// last cleared it.
++    Button(u32),
+ }
+ 
+ impl SettingValue {
+@@ -67,6 +75,7 @@ impl SettingValue {
+             (Self::Choice(a), Self::Choice(b)) => a == b,
+             (Self::Range(a), Self::Range(b)) => a.to_bits() == b.to_bits(),
+             (Self::Color(a), Self::Color(b)) => a == b,
++            (Self::Button(a), Self::Button(b)) => a == b,
+             _ => false,
+         }
+     }
+@@ -257,6 +266,23 @@ impl SettingSpec {
+         Self::new(key, label, SettingKind::Color { default })
+     }
+ 
++    /// A button row: pressing it adds one to the [`SettingValue::Button`]
++    /// counter the mod reads and clears.
++    pub fn button(key: impl Into<String>, label: impl Into<String>) -> Self {
++        Self::new(key, label, SettingKind::Button)
++    }
++
++    /// A choice whose options are shown as they are, not as translation keys
++    /// (a list of file names, say).
++    pub fn choice_raw(
++        key: impl Into<String>,
++        label: impl Into<String>,
++        options: Vec<String>,
++        default: usize,
++    ) -> Self {
++        Self::new(key, label, SettingKind::Choice { options, default })
++    }
++
+     /// Sets the tooltip's translation key.
+     pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+         self.tooltip = Some(tooltip.into());
+@@ -307,6 +333,7 @@ impl SettingSpec {
+             }
+             SettingKind::Color { default } if *default > 0xFF_FFFF => Err(SettingError::ColorAlpha),
+             SettingKind::Color { .. } => Ok(()),
++            SettingKind::Button => Ok(()),
+         }
+     }
+ 
+@@ -317,6 +344,7 @@ impl SettingSpec {
+             SettingKind::Choice { default, .. } => SettingValue::Choice(*default),
+             SettingKind::Range { default, .. } => SettingValue::Range(*default),
+             SettingKind::Color { default } => SettingValue::Color(*default),
++            SettingKind::Button => SettingValue::Button(0),
+         }
+     }
+ 
+@@ -342,6 +370,8 @@ impl SettingSpec {
+                 .filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                 .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                 .map(SettingValue::Color),
++            // A button keeps no counter on disk: every launch starts from zero.
++            (SettingKind::Button, _) => Some(SettingValue::Button(0)),
+             _ => None,
+         };
+         value.unwrap_or_else(|| self.default_value())
+@@ -365,6 +395,8 @@ impl SettingSpec {
+             (SettingKind::Color { .. }, SettingValue::Color(rgb)) if rgb <= 0xFF_FFFF => {
+                 format!("#{rgb:06x}")
+             }
++            // The counter lives in memory only; the file stays at zero.
++            (SettingKind::Button, SettingValue::Button(_)) => "0".to_owned(),
+             _ => return None,
+         };
+         Some(text)
