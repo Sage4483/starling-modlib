@@ -1,0 +1,268 @@
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_player_inventory.rs b/crates/sunrise-gameplay/src/game/modding/native_player_inventory.rs
+index ca6de1e3b1..a86cf360ac 100644
+--- a/crates/sunrise-gameplay/src/game/modding/native_player_inventory.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_player_inventory.rs
+@@ -67,6 +67,140 @@ impl crate::game::ServerGame<'_> {
+             Err(PlayerDataRefusal::Stale)
+         }
+     }
++
++    /// `BlockItem.place`/`Item.use` ran a hand's last item out: refill the main hand
++    /// from the backpack, one stack of the same item, at most one per tick.
++    ///
++    /// Runs at the end of the server tick (`ServerGame::server_tick`), after every
++    /// player's own turn. The move then runs in a turn of its own, so the slots go
++    /// through `Slot::Inv` (journalled, `stop_use` aware) and the next tick's
++    /// inventory sync tells the client; the stack is moved, never copied.
++    pub(in crate::game) fn server_refill_main_hand(&mut self) {
++        if self.common.native_lifecycle.epoch().is_none() {
++            return;
++        }
++        let Some(host) = self.server.lan.as_ref() else {
++            return;
++        };
++        // (player, the stack that ran out) for the writes; the memory is written back after.
++        let mut refills: Vec<(PlayerRef, ItemStack)> = Vec::new();
++        let mut memories: Vec<(u32, Option<(usize, ItemStack, u32)>)> = Vec::new();
++        for g in host.hub.guests.iter() {
++            if !g.placed || !g.participates_online() || g.is_fake() {
++                continue;
++            }
++            // A creative or spectator hand holds what it is given, and a menu's
++            // clicks are the player moving stacks, not the world using them up.
++            let eligible = !g.dead && !g.creative() && !g.spectator() && g.menu.is_none();
++            let selected = g.selected;
++            let now = g
++                .inventory
++                .get(selected)
++                .and_then(|slot| slot.as_ref())
++                .filter(|stack| stack.count > 0)
++                .cloned();
++            if !eligible {
++                // Forget the hand, so leaving a menu or a mode is not read as a stack used up.
++                memories.push((g.conn, None));
++                continue;
++            }
++            if let Some(player) = self.player(g.uuid) {
++                let last = host.play.get(&g.conn).and_then(|play| play.main_hand.clone());
++                if let Some((slot, stack, held_then)) = last
++                    && slot == selected
++                    && now.is_none()
++                    // A count that fell is a stack the world used up; a stack the
++                    // player moved to another slot leaves the total alone.
++                    && inventory_count(&g.inventory, &stack) < held_then
++                {
++                    refills.push((player, stack));
++                }
++            }
++            memories.push((
++                g.conn,
++                now.map(|stack| {
++                    let count = inventory_count(&g.inventory, &stack);
++                    (selected, stack, count)
++                }),
++            ));
++        }
++        if let Some(host) = self.server.lan.as_mut() {
++            for (conn, memory) in memories {
++                host.play.entry(conn).or_default().main_hand = memory;
++            }
++        }
++        for (player, stack) in refills {
++            self.refill_main_hand(player, &stack);
++        }
++    }
++
++    /// The write of one refill, in the player's turn: the first stack of `same` in
++    /// the backpack (9–35) moves to the selected hotbar slot. False when the hand
++    /// already holds something, the backpack has none, or the turn cannot run.
++    fn refill_main_hand(&mut self, player: PlayerRef, same: &ItemStack) -> bool {
++        let Ok(turn) = self.native_resident_player_turn(player) else {
++            return false;
++        };
++        let moved = turn.run(self, |game| {
++            let into = game.common.selected;
++            if game
++                .common
++                .inventory
++                .get(into)
++                .and_then(|slot| slot.as_ref())
++                .is_some()
++            {
++                return false;
++            }
++            let from = (HOTBAR..BACKPACK_END).find(|&i| {
++                game.common
++                    .inventory
++                    .get(i)
++                    .and_then(|slot| slot.as_ref())
++                    .is_some_and(|stack| stack.count > 0 && stack.same_item_same_components(same))
++            });
++            let Some(from) = from else {
++                return false;
++            };
++            let Some(stack) = game.common.inventory[from].take() else {
++                return false;
++            };
++            let Some(target) = inventory_slot(into as u32) else {
++                game.common.inventory[from] = Some(stack);
++                return false;
++            };
++            if !game.slot_set(&target, Some(stack.clone())) {
++                game.common.inventory[from] = Some(stack);
++                return false;
++            }
++            if game.player.is_some() {
++                game.after_commit(
++                    sunrise_gameplay_common::game::transactions::After::InventoryTrigger(
++                        player.uuid(),
++                    ),
++                );
++            }
++            true
++        });
++        moved == Some(true)
++    }
++}
++
++/// The hotbar's first slot and the slot after the backpack's last, in vanilla's
++/// numbering: the main hand is a hotbar slot, the refill reads the three rows.
++const HOTBAR: usize = 9;
++const BACKPACK_END: usize = 36;
++
++/// How much of `stack`'s item (with its components) the inventory's 36 slots hold.
++fn inventory_count(inventory: &[Option<ItemStack>], stack: &ItemStack) -> u32 {
++    inventory
++        .iter()
++        .flatten()
++        .filter(|held| held.same_item_same_components(stack))
++        .map(|held| held.count)
++        .sum()
+ }
+ 
++use sunrise_gameplay_common::game::native_server::NativeServerGameExt1 as _;
++
+ use sunrise_gameplay_common::game::transactions::TransactionsGameExt as _;
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_player_inventory_tests.rs b/crates/sunrise-gameplay/src/game/modding/native_player_inventory_tests.rs
+index 3b8fe33aa3..2161fc3b9d 100644
+--- a/crates/sunrise-gameplay/src/game/modding/native_player_inventory_tests.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_player_inventory_tests.rs
+@@ -391,3 +391,85 @@ fn equipment_effects_wait_for_root() {
+ }
+ 
+ use sunrise_gameplay_common::game::transactions::TransactionsGameExt as _;
++
++/// A main hand that ran out is put back from the backpack, one stack at most and only
++/// when the inventory really lost the item; a stack the player moved stays where it was
++/// put, and a creative hand is left alone.
++#[test]
++#[ignore = "daily"]
++fn a_main_hand_that_ran_out_is_refilled_from_the_backpack() {
++    with_guests(|game| {
++        let b = game.players().server_players()[1];
++        let one = stack(game, r#"{id:"minecraft:stone",count:1}"#);
++        let many = stack(game, r#"{id:"minecraft:stone",count:40}"#);
++        game.server.lan.as_mut().unwrap().hub.update_guest(13, |g| {
++            g.selected = 8;
++        });
++        b.set_inventory_slot(game, 8, Some(one)).unwrap();
++        b.set_inventory_slot(game, 20, Some(many)).unwrap();
++
++        // A tick that leaves the hand full only remembers it.
++        game.server_refill_main_hand();
++        assert_eq!(guest(game, 13).inventory[20].as_ref().unwrap().count, 40);
++
++        // The last block is placed: the slot empties and the backpack's stack moves in.
++        b.set_inventory_slot(game, 8, None).unwrap();
++        game.server_refill_main_hand();
++        let g = guest(game, 13);
++        assert_eq!(g.inventory[8].as_ref().unwrap().count, 40);
++        assert!(g.inventory[20].is_none());
++
++        // A full hand is not topped up again while it lasts.
++        game.server_refill_main_hand();
++        assert_eq!(guest(game, 13).inventory[8].as_ref().unwrap().count, 40);
++    });
++}
++
++/// The player moving the last item out of the hotbar drops the inventory's count by
++/// nothing: no refill, the slot stays as the player left it.
++#[test]
++#[ignore = "daily"]
++fn a_stack_the_player_moved_is_not_refilled() {
++    with_guests(|game| {
++        let b = game.players().server_players()[1];
++        let one = stack(game, r#"{id:"minecraft:stone",count:1}"#);
++        let many = stack(game, r#"{id:"minecraft:stone",count:40}"#);
++        game.server.lan.as_mut().unwrap().hub.update_guest(13, |g| {
++            g.selected = 8;
++        });
++        b.set_inventory_slot(game, 8, Some(one.clone())).unwrap();
++        b.set_inventory_slot(game, 20, Some(many)).unwrap();
++        game.server_refill_main_hand();
++        // The one stone moves to another slot: 41 in the inventory before and after.
++        b.set_inventory_slot(game, 8, None).unwrap();
++        b.set_inventory_slot(game, 21, Some(one)).unwrap();
++        game.server_refill_main_hand();
++        let g = guest(game, 13);
++        assert!(g.inventory[8].is_none(), "the emptied hotbar slot stays empty");
++        assert_eq!(g.inventory[20].as_ref().unwrap().count, 40);
++        assert_eq!(g.inventory[21].as_ref().unwrap().count, 1);
++    });
++}
++
++/// Creative hands hold what they are given: an emptied slot stays empty.
++#[test]
++#[ignore = "daily"]
++fn a_creative_hand_is_not_refilled() {
++    with_guests(|game| {
++        let b = game.players().server_players()[1];
++        let one = stack(game, r#"{id:"minecraft:stone",count:1}"#);
++        let many = stack(game, r#"{id:"minecraft:stone",count:40}"#);
++        game.server.lan.as_mut().unwrap().hub.update_guest(13, |g| {
++            g.selected = 8;
++            g.game_mode = sunrise_sim::lan::guest::CREATIVE;
++        });
++        b.set_inventory_slot(game, 8, Some(one)).unwrap();
++        b.set_inventory_slot(game, 20, Some(many)).unwrap();
++        game.server_refill_main_hand();
++        b.set_inventory_slot(game, 8, None).unwrap();
++        game.server_refill_main_hand();
++        let g = guest(game, 13);
++        assert!(g.inventory[8].is_none());
++        assert_eq!(g.inventory[20].as_ref().unwrap().count, 40);
++    });
++}
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/shared_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/shared_server.rs
+index 22a961d114..9fad850149 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/shared_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/shared_server.rs
+@@ -28,6 +28,11 @@ pub struct GuestPlay {
+     pub(in crate::game) attack_ticks: i32,
+     /// The main hand's item at the guest's last tick (`Game::attack_item`).
+     pub(in crate::game) attack_item: Option<std::sync::Arc<str>>,
++    /// The main hand as the guest's last tick left it: the hotbar slot, the stack,
++    /// and how much of that item the inventory held then. A stack that ran out is
++    /// refilled from the backpack at the end of the tick; one the player merely
++    /// moved is not (`game/modding/native_player_inventory.rs`).
++    pub(in crate::game) main_hand: Option<(usize, sunrise_items::items::ItemStack, u32)>,
+     pub(in crate::game) swing: sunrise_sim::first_person_sim::SwingState,
+     /// The block being dug and the face the client aimed at.
+     pub digging: Option<([i32; 3], [i32; 3])>,
+diff --git a/crates/sunrise-gameplay/src/game/world/world_ops_server.rs b/crates/sunrise-gameplay/src/game/world/world_ops_server.rs
+index 0ded40980a..6c87827c0e 100644
+--- a/crates/sunrise-gameplay/src/game/world/world_ops_server.rs
++++ b/crates/sunrise-gameplay/src/game/world/world_ops_server.rs
+@@ -107,7 +107,11 @@ impl crate::game::ServerGame<'_> {
+         if running {
+             sunrise_level::spans::time("tick_functions", || self.tick_functions());
+         }
+-        self.tick_first_level(running)
++        self.tick_first_level(running)?;
++        // Every player's turn is over: a main hand that ran out this tick is put back
++        // from the backpack now, so the next tick's inventory sync sends it.
++        self.server_refill_main_hand();
++        Ok(())
+     }
+ 
+     pub(in crate::game) fn server_drop_stack_from_eyes(
