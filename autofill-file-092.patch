@@ -1,7 +1,7 @@
 diff --git a/crates/starling-platform/src/autofill.rs b/crates/starling-platform/src/autofill.rs
+new file mode 100644
 --- /dev/null
 +++ b/crates/starling-platform/src/autofill.rs
-new file mode 100644
 @@ -0,0 +1,130 @@
 +//! 自动补全：合成台、玩家 2×2、切石机的输入格，点一下就用手上的同类物品补满。
 +//!
