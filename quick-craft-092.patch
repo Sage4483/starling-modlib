@@ -1,0 +1,596 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
+index 0e607c87da..ca4a9c25ca 100644
+--- a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
++++ b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
+@@ -514,6 +514,10 @@ impl crate::game::ClientGame<'_> {
+                 }
+                 Kind::Merchant | Kind::Beacon | Kind::Cartography | Kind::Loom => {}
+                 Kind::Stonecutter => {
++                    // 整理 / 补全: the stonecutter's own buttons, server ids 100/101,
++                    // drawn where `station_extra_button_press` tests for them.
++                    batch.text(atlas, "整理", ox + 130.0, oy + 20.0, GREY, false);
++                    batch.text(atlas, "补全", ox + 130.0, oy + 34.0, GREY, false);
+                     let display = s.inputs[0].is_some() && !s.stone.recipes.is_empty();
+                     let active = display && s.stone.recipes.len() > 12;
+                     let offs = if active { ui.scroll } else { 0.0 };
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
+index ca2977fc8c..165b01fd1e 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
+@@ -232,6 +232,12 @@ impl crate::game::ClientGame<'_> {
+             self.client.inv_clicks.skip_release();
+             return true;
+         }
++        if !right && self.crafting_button_press() {
++            return true;
++        }
++        if !right && self.station_extra_button_press() {
++            return true;
++        }
+         if self.is_redirecting_engine_click() {
+             return self.station_widget_click(right);
+         }
+@@ -386,6 +392,50 @@ impl crate::game::ClientGame<'_> {
+         allowed
+     }
+     /// The hovered slot and whether the cursor is outside the window.
++    /// 整理 / 补全 on the crafting table's own screen: the two labels
++    /// `inventory_slots_client` draws at these offsets, sent as the server's
++    /// button ids 100 and 101 (`clickMenuButton`). Only the 3x3 table has them.
++    pub(in crate::game::client_side) fn crafting_button_press(&mut self) -> bool {
++        if self.common.craft_size != 3 || self.client.remote.is_none() {
++            return false;
++        }
++        let Some(r) = self.client.renderer.0.as_ref() else {
++            return false;
++        };
++        let batch = self.interface_batch([r.config.width, r.config.height]);
++        let (ox, oy) = self.inventory_origin(&batch);
++        let (x, y) = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
++        for (id, top) in [(100, 22.0), (101, 36.0)] {
++            if (106.0..146.0).contains(&x) && (top - 3.0..top + 10.0).contains(&y) {
++                return self.remote_button_click(id);
++            }
++        }
++        false
++    }
++    /// 整理 / 补全 on the stonecutter's screen (server ids 100/101), drawn by
++    /// `draw_station` at these offsets.
++    pub(in crate::game::client_side) fn station_extra_button_press(&mut self) -> bool {
++        if self.client.remote.is_none()
++            || !matches!(
++                self.common.station.as_ref().map(|station| station.kind),
++                Some(stations::Kind::Stonecutter)
++            )
++        {
++            return false;
++        }
++        let Some(r) = self.client.renderer.0.as_ref() else {
++            return false;
++        };
++        let batch = self.interface_batch([r.config.width, r.config.height]);
++        let (ox, oy) = self.inventory_origin(&batch);
++        let (x, y) = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
++        for (id, top) in [(100, 20.0), (101, 34.0)] {
++            if (128.0..168.0).contains(&x) && (top - 3.0..top + 10.0).contains(&y) {
++                return self.remote_button_click(id);
++            }
++        }
++        false
++    }
+     pub fn inventory_target(&self) -> (Option<usize>, bool) {
+         let Some(r) = self.client.renderer.0.as_ref() else {
+             return (None, false);
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
+index 02e99fa3c0..efc92fc693 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
+@@ -239,6 +239,11 @@ impl crate::game::ClientGame<'_> {
+                         let inventory =
+                             self.translate_with_fallback("container.inventory", "Inventory");
+                         batch.text(atlas, &inventory, ox + 8.0, oy + 72.0, grey, false);
++                        // 整理 / 补全: the table's own buttons, handled by the server
++                        // (button ids 100 and 101). Drawn where `crafting_button_press`
++                        // tests for them.
++                        batch.text(atlas, "整理", ox + 108.0, oy + 22.0, grey, false);
++                        batch.text(atlas, "补全", ox + 108.0, oy + 36.0, grey, false);
+                     }
+                 }
+             }
+diff --git a/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs b/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs
+index f93a510468..4096e92668 100644
+--- a/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs
++++ b/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs
+@@ -124,6 +124,15 @@ impl Kind {
+     }
+ }
+ 
++/// The position a workstation menu opened from the player's own hand carries. No block
++/// stands behind it: the menu lives while that hand still holds the workstation's item.
++pub const HAND_POS: [i32; 3] = [i32::MIN; 3];
++
++/// Whether `pos` is [`HAND_POS`].
++pub fn is_hand_pos(pos: [i32; 3]) -> bool {
++    pos == HAND_POS
++}
++
+ pub struct Station {
+     pub kind: Kind,
+     pub pos: [i32; 3],
+@@ -172,6 +181,20 @@ impl Station {
+     pub fn new_kind(kind: Kind, pos: [i32; 3]) -> Self {
+         Self::new(kind, pos)
+     }
++
++    /// A workstation opened from the player's own hand: the same menu over
++    /// [`HAND_POS`], valid while that hand holds the item.
++    pub fn from_hand(kind: Kind) -> Self {
++        Self::new(kind, HAND_POS)
++    }
++
++    /// The item whose use opens this kind from the hand, when one does.
++    pub fn hand_item(kind: Kind) -> Option<&'static str> {
++        match kind {
++            Kind::Stonecutter => Some("minecraft:stonecutter"),
++            _ => None,
++        }
++    }
+ }
+ 
+ impl crate::game::CommonGame<'_> {
+diff --git a/crates/sunrise-gameplay/src/game/blocks/stations_server.rs b/crates/sunrise-gameplay/src/game/blocks/stations_server.rs
+index a80789a191..fb27ae6432 100644
+--- a/crates/sunrise-gameplay/src/game/blocks/stations_server.rs
++++ b/crates/sunrise-gameplay/src/game/blocks/stations_server.rs
+@@ -229,6 +229,18 @@ impl ServerGame<'_> {
+         self.give_levels(-cost);
+     }
+ 
++    /// A workstation opened from the player's own hand instead of a block: the same
++    /// menu over [`Station::from_hand`]'s sentinel position, so no block is consulted
++    /// and `stillValid` asks the hand instead.
++    pub(in crate::game) fn open_station_from_hand(&mut self, kind: Kind) -> bool {
++        if !matches!(kind, Kind::Stonecutter) {
++            return false;
++        }
++        self.common.station = Some(Station::from_hand(kind));
++        self.station_changed();
++        true
++    }
++
+     /// Opens a workstation menu for the block; false when it is not one.
+     pub(in crate::game) fn open_station(&mut self, pos: [i32; 3], name: &str) -> bool {
+         let Some(kind) = Kind::from_block(name) else {
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
+index 76cf897ae5..0856dc98d5 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
+@@ -642,6 +642,8 @@ impl crate::game::ServerGame<'_> {
+         {
+             return Ok(false);
+         }
++        // Owned so the hand's item can be named after the hub borrow is released.
++        let held_id = held.item.clone();
+         let (spectator, spawn_egg) = (g.spectator(), held.item.ends_with("_spawn_egg"));
+         if let Some((yaw, pitch)) = rotation {
+             self.server
+@@ -658,6 +660,20 @@ impl crate::game::ServerGame<'_> {
+         if spectator {
+             return Ok(false);
+         }
++        // A workbench in hand opens itself on an air click: the menu it shows has no block
++        // behind it, so it carries the hand's sentinel position and lives while the item is
++        // held. A click on a block never reaches here, so placing still works.
++        if &*held_id == "minecraft:stonecutter" {
++            use sunrise_gameplay_common::game::stations_common::Kind as StationKind;
++            if self.open_station_from_hand(StationKind::Stonecutter) {
++                return Ok(true);
++            }
++        } else if &*held_id == "minecraft:crafting_table" {
++            self.common.craft_size = 3;
++            self.server.craft_table =
++                Some(sunrise_gameplay_common::game::stations_common::HAND_POS);
++            return Ok(true);
++        }
+         // SpawnEggItem.use calls ServerLevel.mayInteract at its own fluid ray's position.
+         if spawn_egg {
+             let hit = self
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
+index 2b9a941adc..87a9dd1d95 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
+@@ -95,8 +95,18 @@ pub struct GuestCrafting {
+     /// `BrewingStandMenu`); its slots live in the block entity and the hub's
+     /// container menu keeps the client in sync.
+     pub machine: MenuOwner<Option<(i32, Box<Menu>)>>,
++    /// The table's nine grid slots as they were when the last craft happened.
++    /// 补全 replays it from the inventory, so it is layout only, never a stack
++    /// that could be taken twice.
++    pub last_grid: Option<Vec<Option<ItemStack>>>,
+ }
+ 
++/// The crafting table screen's own buttons: 整理 reorders the player's part of
++/// the menu, 补全 puts the last craft's grid back from the inventory.
++pub(in crate::game) const CRAFT_SORT_BUTTON: i32 = 100;
++/// See [`CRAFT_SORT_BUTTON`].
++pub(in crate::game) const CRAFT_REFILL_BUTTON: i32 = 101;
++
+ /// ServerboundContainerClickPacket's input.
+ pub(in crate::game) fn input(id: i32) -> Input {
+     match id {
+@@ -1830,7 +1840,11 @@ impl crate::game::ServerGame<'_> {
+ 
+     /// The guest opened a crafting table (`CraftingTableBlock.getMenuProvider`).
+     pub fn lan_open_crafting(&mut self, conn: u32, pos: [i32; 3]) {
+-        if self.guest_may_open(conn, "minecraft:crafting", Some(pos)) != Some(true) {
++        // A table the player holds has no block to check a place against: the hand's
++        // sentinel position opens the menu where they stand.
++        let place = (!sunrise_gameplay_common::game::stations_common::is_hand_pos(pos))
++            .then_some(pos);
++        if self.guest_may_open(conn, "minecraft:crafting", place) != Some(true) {
+             return;
+         }
+         self.guest_replace_menu(conn, false, |game| {
+@@ -1870,6 +1884,10 @@ impl crate::game::ServerGame<'_> {
+             return false;
+         };
+         let owner = play.crafting.table.stamp();
++        // The grid the craft is about to consume, kept only for 补全's replay.
++        let mut remembered: Option<Vec<Option<ItemStack>>> = None;
++        // Whether this click used the grid up, so 补全 can put it back at once.
++        let mut emptied = false;
+         // A full snapshot on the current state would undo clicks the client has since predicted.
+         let mut full = true;
+         // A table that is no longer valid takes no clicks (handleContainerClick).
+@@ -1882,6 +1900,13 @@ impl crate::game::ServerGame<'_> {
+             && self.lan_table_valid(&host.hub.guests[gi], pos)
+         {
+             let click = super::lan_pickup::click_of(p);
++            if p.slot == 0 {
++                let grid: Vec<Option<ItemStack>> =
++                    (1..10).map(|s| menu.slot(s).cloned()).collect();
++                if grid.iter().any(|s| s.is_some()) {
++                    remembered = Some(grid);
++                }
++            }
+             let Some(mut changed) =
+                 self.guest_menu_op_decided(gi, &mut menu, Some(click), None, |menu, env| {
+                     let before: Vec<_> = (0..menu.slot_count())
+@@ -1921,6 +1946,7 @@ impl crate::game::ServerGame<'_> {
+             }
+             let env = self.menu_env();
+             menu.set_slot(&env, 0, result);
++            emptied = (1..10).all(|s| menu.slot(s).is_none());
+             let Some(host) = self.server.lan.as_mut() else {
+                 return true;
+             };
+@@ -1955,12 +1981,35 @@ impl crate::game::ServerGame<'_> {
+         if full {
+             self.lan_send_table_content(conn);
+         }
++        if let Some(grid) = remembered
++            && let Some(play) = self
++                .server
++                .lan
++                .as_mut()
++                .and_then(|host| host.menus.get_mut(&conn))
++        {
++            play.crafting.last_grid = Some(grid);
++        }
++        // 补全: the craft used the grid up, put the same layout back from the
++        // inventory. Nothing happens when the inventory cannot fill it.
++        if emptied {
++            self.crafting_refill(conn);
++        }
+         true
+     }
+ 
+     /// `CraftingMenu.stillValid`: the block is still a crafting table and the
+     /// guest is within reach of it.
+     pub(in crate::game) fn lan_table_valid(&self, g: &Guest, pos: [i32; 3]) -> bool {
++        // A table opened from the hand carries the hand's sentinel position: it stays valid
++        // while that hand still holds a crafting table.
++        if sunrise_gameplay_common::game::stations_common::is_hand_pos(pos) {
++            return g
++                .inventory
++                .get(g.selected)
++                .and_then(Option::as_ref)
++                .is_some_and(|s| &*s.item == "minecraft:crafting_table");
++        }
+         let name = &self
+             .res
+             .facts()
+@@ -2576,6 +2625,143 @@ use sunrise_gameplay_common::game::native_hooks::item_smelted::GameHooks as _;
+ 
+ use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
+ 
++impl crate::game::ServerGame<'_> {
++    /// Lifts the open crafting table out of its owner, as a click does
++    /// (`MenuOwner` keeps answering until it is written back).
++    fn crafting_table_take(
++        &mut self,
++        conn: u32,
++        window: i32,
++    ) -> Option<(i32, i32, Box<Menu>, [i32; 3])> {
++        let host = self.server.lan.as_mut()?;
++        let play = host.menus.get_mut(&conn)?;
++        if !matches!(play.crafting.table.as_ref(), Some(table) if table.0 == window) {
++            return None;
++        }
++        play.crafting.table.take()
++    }
++
++    fn crafting_table_restore(&mut self, conn: u32, table: (i32, i32, Box<Menu>, [i32; 3])) {
++        if let Some(host) = self.server.lan.as_mut()
++            && let Some(play) = host.menus.get_mut(&conn)
++        {
++            *play.crafting.table = Some(table);
++        }
++    }
++
++    /// 补全: put the last craft's grid back from the player's own inventory. Each
++    /// stack is removed from its inventory slot in the same edit that adds it to
++    /// the grid, so no item is ever in two places and nothing is duplicated.
++    pub(in crate::game) fn crafting_refill(&mut self, conn: u32) -> bool {
++        let Some(window) = self
++            .server
++            .lan
++            .as_ref()
++            .and_then(|host| host.menus.get(&conn))
++            .and_then(|play| play.crafting.table.as_ref().map(|table| table.0))
++        else {
++            return false;
++        };
++        let Some(layout) = self
++            .server
++            .lan
++            .as_ref()
++            .and_then(|host| host.menus.get(&conn))
++            .and_then(|play| play.crafting.last_grid.clone())
++        else {
++            return false;
++        };
++        let Some((window, state, mut menu, pos)) = self.crafting_table_take(conn, window) else {
++            return false;
++        };
++        let env = self.menu_env();
++        for (i, want) in layout.iter().take(9).enumerate() {
++            let Some(want) = want else {
++                continue;
++            };
++            let slot = 1 + i;
++            let current = menu.slot(slot).cloned();
++            if let Some(current) = &current
++                && current.item != want.item
++            {
++                // Never overwrite a grid slot the player filled differently.
++                continue;
++            }
++            let have = current.as_ref().map_or(0, |stack| stack.count);
++            let mut need = want.count.saturating_sub(have);
++            if need == 0 {
++                continue;
++            }
++            let mut into = current.unwrap_or_else(|| {
++                let mut stack = want.clone();
++                stack.count = 0;
++                stack
++            });
++            for source in 10..menu.slot_count() {
++                if need == 0 {
++                    break;
++                }
++                let Some(from) = menu.slot(source).cloned() else {
++                    continue;
++                };
++                if from.item != want.item || from.damage != want.damage {
++                    continue;
++                }
++                let take = from.count.min(need);
++                if take == 0 {
++                    continue;
++                }
++                need -= take;
++                into.count += take;
++                let mut rest = from;
++                rest.count -= take;
++                menu.set_slot(&env, source, (rest.count > 0).then_some(rest));
++            }
++            if into.count > have {
++                menu.set_slot(&env, slot, Some(into));
++            }
++        }
++        self.crafting_table_restore(conn, (window, state, menu, pos));
++        self.lan_send_table_content(conn);
++        true
++    }
++
++    /// 整理: reorder the player's part of the table (slots 10..) by item. This is
++    /// a permutation of whole stacks only, so no count can change.
++    pub(in crate::game) fn crafting_sort(&mut self, conn: u32, window: i32) -> bool {
++        let Some((window, state, mut menu, pos)) = self.crafting_table_take(conn, window) else {
++            return false;
++        };
++        let env = self.menu_env();
++        let first = 10.min(menu.slot_count());
++        let mut stacks: Vec<ItemStack> = (first..menu.slot_count())
++            .filter_map(|slot| menu.slot(slot).cloned())
++            .collect();
++        stacks.sort_by(|a, b| {
++            (a.item.as_ref(), a.damage, std::cmp::Reverse(a.count)).cmp(&(
++                b.item.as_ref(),
++                b.damage,
++                std::cmp::Reverse(b.count),
++            ))
++        });
++        for (i, slot) in (first..menu.slot_count()).enumerate() {
++            menu.set_slot(&env, slot, stacks.get(i).cloned());
++        }
++        self.crafting_table_restore(conn, (window, state, menu, pos));
++        self.lan_send_table_content(conn);
++        true
++    }
++
++    /// The crafting table screen's own buttons (整理 / 补全).
++    pub(in crate::game) fn lan_crafting_button(&mut self, conn: u32, window: i32, id: i32) -> bool {
++        match id {
++            CRAFT_SORT_BUTTON => self.crafting_sort(conn, window),
++            CRAFT_REFILL_BUTTON => self.crafting_refill(conn),
++            _ => false,
++        }
++    }
++}
++
+ #[cfg(test)]
+ #[path = "lan_crafting/furnace_take_tests_server.rs"]
+ mod furnace_take_tests_server;
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_stations.rs b/crates/sunrise-gameplay/src/game/network/lan_stations.rs
+index 1cacc56644..6317517c5b 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_stations.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_stations.rs
+@@ -5,6 +5,7 @@
+ //! data slot sync after each (`broadcastChanges`), and the inputs back into
+ //! the inventory when the menu closes (`AbstractContainerMenu.clearContainer`).
+ use crate::game::ServerGame;
++use crate::game::server_side::lan_crafting::{CRAFT_REFILL_BUTTON, CRAFT_SORT_BUTTON};
+ use mod_api::item::menu::AnvilCraftInputs;
+ use sunrise_core::random::RandomSource;
+ use sunrise_gameplay_common::game::{
+@@ -870,6 +871,14 @@ impl ServerGame<'_> {
+             }
+             return;
+         }
++        // 整理 / 补全 on the crafting table's own screen: its menu is not a
++        // station, so it needs its own listener before the station ones.
++        if self.lan_crafting_button(conn, window, id) {
++            return;
++        }
++        if self.lan_station_extra_button(conn, window, id) {
++            return;
++        }
+         // LecternMenu's page buttons and Take Book.
+         if self.lan_lectern_op(conn, window, |menu, env| {
+             menu.button(env, id);
+@@ -915,6 +924,76 @@ impl ServerGame<'_> {
+         }
+     }
+ 
++    /// 整理 (100) / 补全 (101) on the stonecutter's screen. The workbench has
++    /// its own listener (`lan_crafting_button`); a station's other buttons stay
++    /// vanilla recipe picks, so these two ids are taken here first.
++    pub(in crate::game) fn lan_station_extra_button(
++        &mut self,
++        conn: u32,
++        window: i32,
++        id: i32,
++    ) -> bool {
++        if id != CRAFT_SORT_BUTTON && id != CRAFT_REFILL_BUTTON {
++            return false;
++        }
++        let stone = self
++            .server
++            .lan
++            .as_ref()
++            .and_then(|host| host.menus.get(&conn))
++            .and_then(|play| play.station.as_ref())
++            .filter(|station| station.window == window)
++            .is_some_and(|station| station.kind == StationKind::Stonecutter);
++        if !stone {
++            return false;
++        }
++        self.lan_station_op(conn, Some(window), |menu, env| {
++            let first = menu.slot_count().saturating_sub(36);
++            if id == CRAFT_SORT_BUTTON {
++                // 整理: whole stacks only, a permutation of the player's part.
++                let mut stacks: Vec<ItemStack> = (first..menu.slot_count())
++                    .filter_map(|slot| menu.slot(slot).cloned())
++                    .collect();
++                stacks.sort_by(|a, b| {
++                    (a.item.as_ref(), a.damage, std::cmp::Reverse(a.count)).cmp(&(
++                        b.item.as_ref(),
++                        b.damage,
++                        std::cmp::Reverse(b.count),
++                    ))
++                });
++                for (i, slot) in (first..menu.slot_count()).enumerate() {
++                    menu.set_slot(env, slot, stacks.get(i).cloned());
++                }
++            } else {
++                // 补全: the stonecutter's material is whatever the input holds,
++                // so topping that stack up from the inventory is the recipe.
++                let Some(input) = menu.slot(0).cloned() else {
++                    return;
++                };
++                let mut into = input;
++                for source in first..menu.slot_count() {
++                    let Some(from) = menu.slot(source).cloned() else {
++                        continue;
++                    };
++                    if from.item != into.item || from.damage != into.damage {
++                        continue;
++                    }
++                    let take = from.count.min(64u32.saturating_sub(into.count));
++                    if take == 0 {
++                        continue;
++                    }
++                    into.count += take;
++                    let mut rest = from;
++                    rest.count -= take;
++                    menu.set_slot(env, source, (rest.count > 0).then_some(rest));
++                }
++                menu.set_slot(env, 0, Some(into));
++            }
++        });
++        self.lan_send_station(conn);
++        true
++    }
++
+     /// The whole station menu and its changed data slots for the client
+     /// (`sendAllDataToRemote` / `broadcastChanges`).
+     pub(in crate::game) fn lan_send_station(&mut self, conn: u32) {
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs b/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs
+index a225eac351..6b22f2320f 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs
+@@ -37,6 +37,15 @@ impl ServerGame<'_> {
+     /// A station menu's `stillValid`: its block is still that station and the
+     /// guest is within `isWithinBlockInteractionRange(pos, 4)`.
+     pub fn lan_station_valid(&self, g: &sunrise_sim::lan::guest::Guest, gs: &GuestStation) -> bool {
++        // A workstation the guest opened from their own hand has no block: it stays valid
++        // while that hand still holds the item (and out of reach means nothing there).
++        if sunrise_gameplay_common::game::stations_common::is_hand_pos(gs.pos) {
++            let held = g.inventory.get(g.selected).and_then(Option::as_ref);
++            return held.is_some_and(|s| {
++                sunrise_gameplay_common::game::stations_common::Station::hand_item(gs.kind)
++                    .is_some_and(|item| &*s.item == item)
++            });
++        }
+         let [x, y, z] = gs.pos;
+         let name = &self
+             .common
+diff --git a/crates/sunrise-gameplay/src/game/world/storage_server.rs b/crates/sunrise-gameplay/src/game/world/storage_server.rs
+index ae9fea4850..e800339749 100644
+--- a/crates/sunrise-gameplay/src/game/world/storage_server.rs
++++ b/crates/sunrise-gameplay/src/game/world/storage_server.rs
+@@ -187,7 +187,20 @@ impl ServerGame<'_> {
+         if !self.common.is_logical_server() || self.common.craft_size != 3 {
+             return;
+         }
+-        let (Some(pos), Some(eye)) = (self.server.craft_table, self.common.eye_position()) else {
++        let Some(pos) = self.server.craft_table else {
++            return;
++        };
++        // A table opened from the hand has no block: it closes once the hand no longer
++        // holds a crafting table, whatever the distance.
++        if sunrise_gameplay_common::game::stations_common::is_hand_pos(pos) {
++            let held = self.common.stack_in(self.common.selected).cloned();
++            let holds = held.is_some_and(|s| &*s.item == "minecraft:crafting_table");
++            if !holds {
++                self.close_container_server();
++            }
++            return;
++        }
++        let Some(eye) = self.common.eye_position() else {
+             return;
+         };
+         let state = self.common.world.block(pos[0], pos[1], pos[2]);
