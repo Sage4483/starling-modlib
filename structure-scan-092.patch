@@ -2,9 +2,7 @@ diff --git a/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs b/cra
 index f54b55cb39..492de7e80d 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs
-@@ -236,6 +236,64 @@ impl<'g> ServerGame<'g> {
-         self.native_structures_at(level, pos, structure, false)
-     }
+@@ -238,2 +238,60 @@ impl<'g> ServerGame<'g> {
  
 +    /// Every start of `structure` whose box overlaps the chunk rectangle, with its pieces.
 +    pub(in crate::game) fn level_structure_starts_in_chunks(
@@ -65,5 +63,3 @@ index f54b55cb39..492de7e80d 100644
 +    }
 +
      /// The structures `structure` names whose start reaches `pos` from the loaded chunk's
-     /// references: inside a piece where `piece`, inside the start's box otherwise.
-     fn native_structures_at(
