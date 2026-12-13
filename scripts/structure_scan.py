@@ -24,7 +24,10 @@ NEW = '''    pub(in crate::game) fn level_structure_starts_in_chunks(
         } else {
             self.server.levels.0.parked_locator_of(level.dimension_id())
         }?;
-        let wanted = |id: &str| names.iter().any(|name| name == id);
+        // `*` is the diagnostics wildcard: every start the generator reports here, whatever its
+        // name, so a caller can tell "no structure nearby" from "the filter matched nothing".
+        let all = structure == "*";
+        let wanted = |id: &str| all || names.iter().any(|name| name == id);
         let mut out: Vec<mod_api::StructureStartInfo> = Vec::new();
         for cx in chunks[0]..=chunks[2] {
             for cz in chunks[1]..=chunks[3] {

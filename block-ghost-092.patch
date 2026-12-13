@@ -21,7 +21,7 @@ index 97959319df..e2441b0918 100644
          &mut self,
          pipeline: RenderPipelineRef,
 diff --git a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
-index f0d55ed519..ee06056322 100644
+index f0d55ed519..0f948f1d36 100644
 --- a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 +++ b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 @@ -3,9 +3,10 @@ use crate::game::ClientGame;
@@ -36,7 +36,7 @@ index f0d55ed519..ee06056322 100644
  };
  use sunrise_client::mesher::Vertex;
  use sunrise_client::screen_effects::{CameraQuads, sampling};
-@@ -420,6 +421,105 @@ impl ClientGame<'_> {
+@@ -420,6 +421,110 @@ impl ClientGame<'_> {
      ) -> Result<(), DrawError> {
          draw.lines(lines)
      }
@@ -55,19 +55,23 @@ index f0d55ed519..ee06056322 100644
 +        if !at.iter().all(|c| c.is_finite()) {
 +            return Err(DrawError::NonFinite);
 +        }
-+        let Some(key) = self.block_key(block) else {
-+            return Ok(());
-+        };
-+        let Ok(range) = mod_api::__private::block_state_range(key) else {
-+            return Ok(());
-+        };
-+        let Ok(engine) = range.first().try_into_engine(&()) else {
-+            return Ok(());
-+        };
-+        let keys = self.client.client_pack.render.block_state_models(engine);
 +        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
 +        let mut quads: Vec<WorldQuad> = Vec::new();
-+        for model in keys.iter() {
++        // Resolving the model may fail at any step (a name the registry lacks, a block whose
++        // state range the client never published): fall through to the sprite cube instead of
++        // drawing nothing at all.
++        'registry: {
++            let Some(key) = self.block_key(block) else {
++                break 'registry;
++            };
++            let Ok(range) = mod_api::__private::block_state_range(key) else {
++                break 'registry;
++            };
++            let Ok(engine) = range.first().try_into_engine(&()) else {
++                break 'registry;
++            };
++            let keys = self.client.client_pack.render.block_state_models(engine);
++            for model in keys.iter() {
 +            let Ok(view) = self.client.client_pack.render.baked_model(model) else {
 +                continue;
 +            };
@@ -102,6 +106,7 @@ index f0d55ed519..ee06056322 100644
 +                    ]
 +                });
 +                quads.push(WorldQuad::new(corners, argb, depth).with_uv(uv));
++                }
 +            }
 +        }
 +        // Nothing resolvable through the registry (a name from a save, a block a mod owns):
