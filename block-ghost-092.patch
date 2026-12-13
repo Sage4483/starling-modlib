@@ -1,0 +1,195 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/host/draw_client.rs b/crates/sunrise-client-gameplay/src/game/host/draw_client.rs
+index 97959319df..e2441b0918 100644
+--- a/crates/sunrise-client-gameplay/src/game/host/draw_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/host/draw_client.rs
+@@ -301,6 +301,17 @@ impl WorldDrawContext for GameWorldDrawContext<'_, '_> {
+     fn quads(&mut self, quads: &[WorldQuad]) -> Result<(), DrawError> {
+         self.game.native_world_draw_quads(&mut *self.surface, quads)
+     }
++    fn block_model(
++        &mut self,
++        at: [f64; 3],
++        block: &str,
++        tint: u32,
++        alpha: f32,
++        depth: WorldDepth,
++    ) -> Result<(), DrawError> {
++        self.game
++            .native_world_block_model(&mut *self.surface, at, block, tint, alpha, depth)
++    }
+     fn pipeline_quads(
+         &mut self,
+         pipeline: RenderPipelineRef,
+diff --git a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
+index f0d55ed519..a21f56df90 100644
+--- a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
++++ b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
+@@ -3,9 +3,10 @@ use crate::game::ClientGame;
+ use crate::game::client_side::mods_client;
+ use crate::game::host::draw::GameWorldDrawContext;
+ use glam::{DVec3, Mat4, Vec3};
++use sunrise_gameplay_common::game::api_values::TryIntoEngine;
+ use mod_api::{
+     DrawError, InstanceError, ModelInstance, ModelRef, NameTagOptions, PipelineDrawError,
+-    PipelineQuad, RenderLevelStage, RenderPipelineRef, WorldLine, WorldQuad, WorldTextOptions,
++    PipelineQuad, RenderLevelStage, RenderPipelineRef, WorldDepth, WorldLine, WorldQuad, WorldTextOptions,
+ };
+ use sunrise_client::mesher::Vertex;
+ use sunrise_client::screen_effects::{CameraQuads, sampling};
+@@ -420,6 +421,82 @@ impl ClientGame<'_> {
+     ) -> Result<(), DrawError> {
+         draw.lines(lines)
+     }
++    /// A block's real baked model at `at`, textured from the blocks atlas: the ghost the
++    /// projection draws. Each face keeps its sprite's rectangle in the atlas, so the ghost is
++    /// the block itself at `alpha`, not a flat colour.
++    pub(in crate::game) fn native_world_block_model(
++        &self,
++        draw: &mut WorldGeometry,
++        at: [f64; 3],
++        block: &str,
++        tint: u32,
++        alpha: f32,
++        depth: WorldDepth,
++    ) -> Result<(), DrawError> {
++        if !at.iter().all(|c| c.is_finite()) {
++            return Err(DrawError::NonFinite);
++        }
++        let Some(key) = self.block_key(block) else {
++            return Ok(());
++        };
++        let Ok(range) = mod_api::__private::block_state_range(key) else {
++            return Ok(());
++        };
++        let Ok(engine) = range.first().try_into_engine(&()) else {
++            return Ok(());
++        };
++        let keys = self.client.client_pack.render.block_state_models(engine);
++        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
++        let mut quads: Vec<WorldQuad> = Vec::new();
++        for model in keys.iter() {
++            let Ok(view) = self.client.client_pack.render.baked_model(model) else {
++                continue;
++            };
++            for quad in view.quads() {
++                let Some(rect) = self.client.gui.atlas.sprites.get(quad.sprite).copied() else {
++                    continue;
++                };
++                // Directional shading, as the terrain pass applies it, then the caller's tint.
++                let shade = if quad.shade {
++                    match quad.facing {
++                        mod_api::Direction::Up => 1.0_f32,
++                        mod_api::Direction::Down => 0.5,
++                        mod_api::Direction::North | mod_api::Direction::South => 0.8,
++                        _ => 0.6,
++                    }
++                } else {
++                    1.0
++                };
++                let mix = |c: u32| -> u32 {
++                    let v = (c as f32 * shade).round() as u32;
++                    v.min(255) << 16 | v.min(255) << 8 | v.min(255)
++                };
++                let base = quad.baked_argb.unwrap_or(tint);
++                let argb = (a << 24) | mix(base);
++                let uv = std::array::from_fn(|i| {
++                    let [u, v] = quad.uvs[i];
++                    [
++                        rect.u0 + (rect.u1 - rect.u0) * u,
++                        rect.v0 + (rect.v1 - rect.v0) * v,
++                    ]
++                });
++                let corners = std::array::from_fn(|i| {
++                    let p = quad.positions[i];
++                    [
++                        at[0] + f64::from(p[0]),
++                        at[1] + f64::from(p[1]),
++                        at[2] + f64::from(p[2]),
++                    ]
++                });
++                quads.push(WorldQuad::new(corners, argb, depth).with_uv(uv));
++            }
++        }
++        if quads.is_empty() {
++            return Ok(());
++        }
++        draw.quads(&quads)
++    }
++
+     /// Submit unlit, alpha-blended world quads atomically, using the white atlas texel.
+     /// Refuses non-finite coordinates; quad storage grows dynamically into the GPU buffers.
+     pub(in crate::game) fn native_world_draw_quads(
+diff --git a/crates/sunrise-client/src/world_geometry.rs b/crates/sunrise-client/src/world_geometry.rs
+index d3f5a760c2..57e7000e9e 100644
+--- a/crates/sunrise-client/src/world_geometry.rs
++++ b/crates/sunrise-client/src/world_geometry.rs
+@@ -768,9 +768,10 @@ impl WorldGeometry {
+             } else {
+                 &mut *out_tested
+             };
+-            out.extend(q.corners.map(|p| Vertex {
+-                pos: std::array::from_fn(|i| (p[i] - self.camera[i]) as f32),
+-                uv: self.white,
++            let white = self.white;
++            out.extend(q.corners.iter().enumerate().map(|(i, p)| Vertex {
++                pos: std::array::from_fn(|k| (p[k] - self.camera[k]) as f32),
++                uv: q.uv.map_or(white, |uv| uv[i]),
+                 color,
+                 layer: 0,
+                 light: 0,
+diff --git a/crates/sunrise-mod-vocab/src/client/world_draw.rs b/crates/sunrise-mod-vocab/src/client/world_draw.rs
+index 95e026e86c..c38591ee01 100644
+--- a/crates/sunrise-mod-vocab/src/client/world_draw.rs
++++ b/crates/sunrise-mod-vocab/src/client/world_draw.rs
+@@ -52,6 +52,9 @@ pub struct WorldQuad {
+     pub color: u32,
+     /// Occlusion behavior.
+     pub depth: WorldDepth,
++    /// Each corner's coordinate in the blocks atlas, when the quad samples a sprite there;
++    /// `None` draws the untextured white texel the way a plain flat quad does.
++    pub uv: Option<[[f32; 2]; 4]>,
+ }
+ impl WorldQuad {
+     /// Describe a quad; the draw context validates it when submitting the batch.
+@@ -60,8 +63,14 @@ impl WorldQuad {
+             corners,
+             color,
+             depth,
++            uv: None,
+         }
+     }
++    /// Sample a sprite at each corner's coordinate ([`WorldQuad::uv`]).
++    pub fn with_uv(mut self, uv: [[f32; 2]; 4]) -> Self {
++        self.uv = Some(uv);
++        self
++    }
+ }
+ 
+ /// Why a whole geometry batch or label was refused; nothing from that call was appended.
+diff --git a/crates/sunrise-mod-vocab/src/host/draw.rs b/crates/sunrise-mod-vocab/src/host/draw.rs
+index 60c00aac43..4e6d6933c2 100644
+--- a/crates/sunrise-mod-vocab/src/host/draw.rs
++++ b/crates/sunrise-mod-vocab/src/host/draw.rs
+@@ -774,6 +774,22 @@ pub trait WorldDrawContext {
+     fn quads(&mut self, quads: &[WorldQuad]) -> Result<(), DrawError> {
+         unimplemented!("WorldDrawContext::world_draw_quads")
+     }
++    /// Draw `block` (a block id such as `minecraft:oak_planks`) as its real baked model at
++    /// `at`, one block across, textured from the blocks atlas: a ghost of the block rather
++    /// than a flat quad. `tint` is 0x00RRGGBB multiplied into every face, `alpha` 0 to 1 the
++    /// whole model's translucency, and `depth` its occlusion behavior. Unknown blocks,
++    /// models without geometry and non-finite positions draw nothing and return `Ok`.
++    fn block_model(
++        &mut self,
++        at: [f64; 3],
++        block: &str,
++        tint: u32,
++        alpha: f32,
++        depth: WorldDepth,
++    ) -> Result<(), DrawError> {
++        let _ = (at, block, tint, alpha, depth);
++        Ok(())
++    }
+     /// Submit world quads drawn by the mod pipeline `pipeline`: shorthand over
+     /// [`Self::draw_vertices`] for pipelines using the default vertex format
+     /// (`VertexFormat::position_tex_color`) and [`PrimitiveTopology::Quads`]. Checks
