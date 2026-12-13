@@ -21,10 +21,10 @@ index 97959319df..e2441b0918 100644
          &mut self,
          pipeline: RenderPipelineRef,
 diff --git a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
-index f0d55ed519..0f948f1d36 100644
+index f0d55ed519..2e1df576c1 100644
 --- a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 +++ b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
-@@ -3,9 +3,10 @@ use crate::game::ClientGame;
+@@ -3,15 +3,22 @@ use crate::game::ClientGame;
  use crate::game::client_side::mods_client;
  use crate::game::host::draw::GameWorldDrawContext;
  use glam::{DVec3, Mat4, Vec3};
@@ -36,7 +36,64 @@ index f0d55ed519..0f948f1d36 100644
  };
  use sunrise_client::mesher::Vertex;
  use sunrise_client::screen_effects::{CameraQuads, sampling};
-@@ -420,6 +421,110 @@ impl ClientGame<'_> {
+ use sunrise_client::terrain_model;
+ use sunrise_client::world_geometry::{self, ModelBatch, WorldGeometry};
+ 
++/// Blocks a mod asked for as real block models this frame. `WorldDrawContext::block_model`
++/// queues them, and the entity vertex pass draws them with the game's own model renderer, the
++/// same one a minecart's or a falling block's model goes through.
++static GHOST_BLOCKS: std::sync::Mutex<Vec<(sunrise_world::registry::BlockStateId, [f64; 3], u32)>> =
++    std::sync::Mutex::new(Vec::new());
++
+ /// Drives mod world rendering hooks from `Renderer::draw_frame`'s real visibility, sky, prepare,
+ /// pass-stage, and post-world boundaries.
+ pub(in crate::game) struct GameWorldStageDriver<'a, 'g> {
+@@ -236,6 +243,35 @@ impl ClientGame<'_> {
+             self.refresh_debug_renderers();
+         }
+     }
++    /// Draws the block models mods queued this frame, camera relative, translucent, with the
++    /// game's own terrain model renderer so every face and sprite is the block's real one.
++    fn append_ghost_blocks(&self, camera: DVec3, entities: &mut Vec<Vertex>) {
++        let queued = {
++            let mut queue = GHOST_BLOCKS
++                .lock()
++                .unwrap_or_else(|e| e.into_inner());
++            std::mem::take(&mut *queue)
++        };
++        if queued.is_empty() {
++            return;
++        }
++        let light = sunrise_client_render::block_entity_render::vertex_light(0xFF);
++        for (state, at, argb) in queued {
++            let start = entities.len();
++            let pose = Mat4::from_translation(
++                (DVec3::new(at[0], at[1], at[2]) - camera).as_vec3(),
++            );
++            self.block_model_vertices(state, 42, pose, light, true, entities);
++            if entities.len() == start {
++                continue;
++            }
++            for vertex in &mut entities[start..] {
++                vertex.color = (vertex.color & 0x00FF_FFFF) | (argb & 0xFF00_0000);
++            }
++            self.mark_translucent_entity(start, "minecraft:schematic_ghost");
++        }
++    }
++
+     /// One view's geometry, the last view's gone first. `title` views draw no world: the
+     /// title and connect screens have no mod geometry, so none outlives leaving a world.
+     #[cfg(test)]
+@@ -281,6 +317,8 @@ impl ClientGame<'_> {
+         // 1. Custom geometry submission + debug renderers (deferred to STAGE_CUSTOM_GEOMETRY).
+         draw.begin_custom_geometry();
+         self.native_submit_custom_geometry(&view, draw);
++        // What the mods asked to draw as block models, now that the pass that owns them runs.
++        self.append_ghost_blocks(DVec3::from(camera), entities);
+         self.follow_debug_selection();
+         self.submit_debug_geometry(&view, draw);
+         // 2. AfterSky (no active render pass).
+@@ -420,6 +458,43 @@ impl ClientGame<'_> {
      ) -> Result<(), DrawError> {
          draw.lines(lines)
      }
@@ -45,103 +102,36 @@ index f0d55ed519..0f948f1d36 100644
 +    /// the block itself at `alpha`, not a flat colour.
 +    pub(in crate::game) fn native_world_block_model(
 +        &self,
-+        draw: &mut WorldGeometry,
++        _draw: &mut WorldGeometry,
 +        at: [f64; 3],
 +        block: &str,
 +        tint: u32,
 +        alpha: f32,
-+        depth: WorldDepth,
++        _depth: WorldDepth,
 +    ) -> Result<(), DrawError> {
 +        if !at.iter().all(|c| c.is_finite()) {
 +            return Err(DrawError::NonFinite);
 +        }
++        let Some(key) = self.block_key(block) else {
++            return Ok(());
++        };
++        let Ok(range) = mod_api::__private::block_state_range(key) else {
++            return Ok(());
++        };
++        let Ok(state) = range.first().try_into_engine(&()) else {
++            return Ok(());
++        };
++        // The real block model needs the terrain model renderer, which only the entity vertex
++        // pass has: hand the block over to it rather than faking a cube out of world quads.
 +        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-+        let mut quads: Vec<WorldQuad> = Vec::new();
-+        // Resolving the model may fail at any step (a name the registry lacks, a block whose
-+        // state range the client never published): fall through to the sprite cube instead of
-+        // drawing nothing at all.
-+        'registry: {
-+            let Some(key) = self.block_key(block) else {
-+                break 'registry;
-+            };
-+            let Ok(range) = mod_api::__private::block_state_range(key) else {
-+                break 'registry;
-+            };
-+            let Ok(engine) = range.first().try_into_engine(&()) else {
-+                break 'registry;
-+            };
-+            let keys = self.client.client_pack.render.block_state_models(engine);
-+            for model in keys.iter() {
-+            let Ok(view) = self.client.client_pack.render.baked_model(model) else {
-+                continue;
-+            };
-+            for quad in view.quads() {
-+                // Directional shading, as the terrain pass applies it, then the caller's tint.
-+                let shade = if quad.shade {
-+                    match quad.facing {
-+                        mod_api::Direction::Up => 1.0_f32,
-+                        mod_api::Direction::Down => 0.5,
-+                        mod_api::Direction::North | mod_api::Direction::South => 0.8,
-+                        _ => 0.6,
-+                    }
-+                } else {
-+                    1.0
-+                };
-+                let mix = |c: u32| -> u32 {
-+                    let v = (c as f32 * shade).round() as u32;
-+                    v.min(255) << 16 | v.min(255) << 8 | v.min(255)
-+                };
-+                let base = quad.baked_argb.unwrap_or(tint);
-+                let argb = (a << 24) | mix(base);
-+                // The baked quad's uvs are already the sprite's own 0..1 coordinates, which is
-+                // what a world quad samples; the GUI atlas rect would map them into some other
-+                // sprite's corner and mangle every face.
-+                let uv: [[f32; 2]; 4] = *quad.uvs;
-+                let corners = std::array::from_fn(|i| {
-+                    let p = quad.positions[i];
-+                    [
-+                        at[0] + f64::from(p[0]),
-+                        at[1] + f64::from(p[1]),
-+                        at[2] + f64::from(p[2]),
-+                    ]
-+                });
-+                quads.push(WorldQuad::new(corners, argb, depth).with_uv(uv));
-+                }
-+            }
++        let argb = (a << 24) | (tint & 0x00FF_FFFF);
++        let mut queue = GHOST_BLOCKS
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        if queue.len() < 20_000 {
++            queue.push((state, at, argb));
 +        }
-+        // Nothing resolvable through the registry (a name from a save, a block a mod owns):
-+        // fall back to the block's own sprite on a unit cube, so the ghost is still the
-+        // block's texture and not a flat colour.
-+        if quads.is_empty() {
-+            // Nothing resolved: the block's own sprite over a unit cube, drawn from the sprite's
-+            // own 0..1 corners. A block with no sprite at all still gets its tinted box.
-+            let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-+            // Six faces of a unit cube, each the whole sprite, shaded as the terrain pass does.
-+            let faces: [([f64; 3], f32, [[f64; 3]; 4]); 6] = [
-+                ([0.0, 1.0, 0.0], 1.0, [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]]),
-+                ([0.0, -1.0, 0.0], 0.5, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]]),
-+                ([0.0, 0.0, 1.0], 0.8, [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]),
-+                ([0.0, 0.0, -1.0], 0.8, [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]),
-+                ([1.0, 0.0, 0.0], 0.6, [[1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]),
-+                ([-1.0, 0.0, 0.0], 0.6, [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]]),
-+            ];
-+            let mut cube = Vec::with_capacity(6);
-+            for (_, shade, corners) in faces {
-+                let v = (255.0 * shade).round() as u32;
-+                let color = (a << 24) | ((tint & 0xFF) * v / 255) << 16 | (((tint >> 8) & 0xFF) * v / 255) << 8
-+                    | ((tint >> 16) & 0xFF) * v / 255;
-+                cube.push(
-+                    WorldQuad::new(
-+                        corners.map(|c| [at[0] + c[0], at[1] + c[1], at[2] + c[2]]),
-+                        color,
-+                        depth,
-+                    )
-+                    .with_uv([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
-+                );
-+            }
-+            return draw.quads(&cube);
-+        }
-+        draw.quads(&quads)
++        Ok(())
 +    }
 +
      /// Submit unlit, alpha-blended world quads atomically, using the white atlas texel.
