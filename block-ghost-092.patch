@@ -21,7 +21,7 @@ index 97959319df..e2441b0918 100644
          &mut self,
          pipeline: RenderPipelineRef,
 diff --git a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
-index f0d55ed519..1359041ac2 100644
+index f0d55ed519..ee06056322 100644
 --- a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 +++ b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 @@ -3,9 +3,10 @@ use crate::game::ClientGame;
@@ -36,7 +36,7 @@ index f0d55ed519..1359041ac2 100644
  };
  use sunrise_client::mesher::Vertex;
  use sunrise_client::screen_effects::{CameraQuads, sampling};
-@@ -420,6 +421,128 @@ impl ClientGame<'_> {
+@@ -420,6 +421,105 @@ impl ClientGame<'_> {
      ) -> Result<(), DrawError> {
          draw.lines(lines)
      }
@@ -72,9 +72,6 @@ index f0d55ed519..1359041ac2 100644
 +                continue;
 +            };
 +            for quad in view.quads() {
-+                let Some(rect) = self.client.gui.atlas.sprites.get(quad.sprite).copied() else {
-+                    continue;
-+                };
 +                // Directional shading, as the terrain pass applies it, then the caller's tint.
 +                let shade = if quad.shade {
 +                    match quad.facing {
@@ -92,13 +89,10 @@ index f0d55ed519..1359041ac2 100644
 +                };
 +                let base = quad.baked_argb.unwrap_or(tint);
 +                let argb = (a << 24) | mix(base);
-+                let uv = std::array::from_fn(|i| {
-+                    let [u, v] = quad.uvs[i];
-+                    [
-+                        rect.u0 + (rect.u1 - rect.u0) * u,
-+                        rect.v0 + (rect.v1 - rect.v0) * v,
-+                    ]
-+                });
++                // The baked quad's uvs are already the sprite's own 0..1 coordinates, which is
++                // what a world quad samples; the GUI atlas rect would map them into some other
++                // sprite's corner and mangle every face.
++                let uv: [[f32; 2]; 4] = *quad.uvs;
 +                let corners = std::array::from_fn(|i| {
 +                    let p = quad.positions[i];
 +                    [
@@ -114,20 +108,8 @@ index f0d55ed519..1359041ac2 100644
 +        // fall back to the block's own sprite on a unit cube, so the ghost is still the
 +        // block's texture and not a flat colour.
 +        if quads.is_empty() {
-+            let path = block.split_once(':').map_or(block, |(_, p)| p);
-+            let rect = ["minecraft:block/", "block/"]
-+                .iter()
-+                .find_map(|prefix| {
-+                    self.client
-+                        .gui
-+                        .atlas
-+                        .sprites
-+                        .get(&format!("{prefix}{path}"))
-+                        .copied()
-+                });
-+            let Some(rect) = rect else {
-+                return Ok(());
-+            };
++            // Nothing resolved: the block's own sprite over a unit cube, drawn from the sprite's
++            // own 0..1 corners. A block with no sprite at all still gets its tinted box.
 +            let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
 +            // Six faces of a unit cube, each the whole sprite, shaded as the terrain pass does.
 +            let faces: [([f64; 3], f32, [[f64; 3]; 4]); 6] = [
@@ -149,12 +131,7 @@ index f0d55ed519..1359041ac2 100644
 +                        color,
 +                        depth,
 +                    )
-+                    .with_uv([
-+                        [rect.u0, rect.v0],
-+                        [rect.u1, rect.v0],
-+                        [rect.u1, rect.v1],
-+                        [rect.u0, rect.v1],
-+                    ]),
++                    .with_uv([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
 +                );
 +            }
 +            return draw.quads(&cube);
