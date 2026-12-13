@@ -1,20 +1,21 @@
 diff --git a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
-index 0e607c87da..ca4a9c25ca 100644
+index 0e607c87da..ac6a664f26 100644
 --- a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
 +++ b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
-@@ -514,6 +514,10 @@ impl crate::game::ClientGame<'_> {
+@@ -514,6 +514,11 @@ impl crate::game::ClientGame<'_> {
                  }
                  Kind::Merchant | Kind::Beacon | Kind::Cartography | Kind::Loom => {}
                  Kind::Stonecutter => {
 +                    // 整理 / 补全: the stonecutter's own buttons, server ids 100/101,
 +                    // drawn where `station_extra_button_press` tests for them.
-+                    batch.text(atlas, "整理", ox + 130.0, oy + 20.0, GREY, false);
-+                    batch.text(atlas, "补全", ox + 130.0, oy + 34.0, GREY, false);
++                    // Above the result slot: the bottom right is where it sits.
++                    batch.text(atlas, "整理", ox + 130.0, oy + 8.0, GREY, false);
++                    batch.text(atlas, "补全", ox + 130.0, oy + 22.0, GREY, false);
                      let display = s.inputs[0].is_some() && !s.stone.recipes.is_empty();
                      let active = display && s.stone.recipes.len() > 12;
                      let offs = if active { ui.scroll } else { 0.0 };
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
-index ca2977fc8c..165b01fd1e 100644
+index ca2977fc8c..b43cbcadfa 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
 @@ -232,6 +232,12 @@ impl crate::game::ClientGame<'_> {
@@ -47,8 +48,8 @@ index ca2977fc8c..165b01fd1e 100644
 +        let batch = self.interface_batch([r.config.width, r.config.height]);
 +        let (ox, oy) = self.inventory_origin(&batch);
 +        let (x, y) = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
-+        for (id, top) in [(100, 22.0), (101, 36.0)] {
-+            if (106.0..146.0).contains(&x) && (top - 3.0..top + 10.0).contains(&y) {
++        for (id, top) in [(100, 20.0), (101, 34.0)] {
++            if (2.0..28.0).contains(&x) && (top - 3.0..top + 10.0).contains(&y) {
 +                return self.remote_button_click(id);
 +            }
 +        }
@@ -71,7 +72,7 @@ index ca2977fc8c..165b01fd1e 100644
 +        let batch = self.interface_batch([r.config.width, r.config.height]);
 +        let (ox, oy) = self.inventory_origin(&batch);
 +        let (x, y) = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
-+        for (id, top) in [(100, 20.0), (101, 34.0)] {
++        for (id, top) in [(100, 8.0), (101, 22.0)] {
 +            if (128.0..168.0).contains(&x) && (top - 3.0..top + 10.0).contains(&y) {
 +                return self.remote_button_click(id);
 +            }
@@ -82,18 +83,20 @@ index ca2977fc8c..165b01fd1e 100644
          let Some(r) = self.client.renderer.0.as_ref() else {
              return (None, false);
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
-index 02e99fa3c0..efc92fc693 100644
+index 02e99fa3c0..487e71a1f7 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
-@@ -239,6 +239,11 @@ impl crate::game::ClientGame<'_> {
+@@ -239,6 +239,13 @@ impl crate::game::ClientGame<'_> {
                          let inventory =
                              self.translate_with_fallback("container.inventory", "Inventory");
                          batch.text(atlas, &inventory, ox + 8.0, oy + 72.0, grey, false);
 +                        // 整理 / 补全: the table's own buttons, handled by the server
 +                        // (button ids 100 and 101). Drawn where `crafting_button_press`
 +                        // tests for them.
-+                        batch.text(atlas, "整理", ox + 108.0, oy + 22.0, grey, false);
-+                        batch.text(atlas, "补全", ox + 108.0, oy + 36.0, grey, false);
++                        // Left of the grid: the right side is the result slot, and a
++                        // button over it would swallow its double-click craft-all.
++                        batch.text(atlas, "整理", ox + 5.0, oy + 20.0, grey, false);
++                        batch.text(atlas, "补全", ox + 5.0, oy + 34.0, grey, false);
                      }
                  }
              }
@@ -161,8 +164,39 @@ index a80789a191..fb27ae6432 100644
      /// Opens a workstation menu for the block; false when it is not one.
      pub(in crate::game) fn open_station(&mut self, pos: [i32; 3], name: &str) -> bool {
          let Some(kind) = Kind::from_block(name) else {
+diff --git a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
+index b2ab96abaf..87c6c9ed01 100644
+--- a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
++++ b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
+@@ -165,6 +165,26 @@ impl crate::game::ServerGame<'_> {
+             }
+             return Ok(None);
+         }
++        // A workbench or stonecutter in hand opens itself on an air click: the menu
++        // it shows has no block behind it, so it carries the hand's sentinel position
++        // and lives while the item is held. A click on a block still places it.
++        if matches!(self.server.guest_use, None | Some(GuestUse::Item(_)))
++            && self.pick().is_none()
++            && let Some(held) = self.common.held().map(|s| s.item.clone())
++        {
++            if &*held == "minecraft:crafting_table" {
++                self.common.craft_size = 3;
++                self.server.craft_table =
++                    Some(sunrise_gameplay_common::game::stations_common::HAND_POS);
++                return Ok(Some(Hand::Main));
++            }
++            if &*held == "minecraft:stonecutter" {
++                use sunrise_gameplay_common::game::stations_common::Kind as StationKind;
++                if self.open_station_from_hand(StationKind::Stonecutter) {
++                    return Ok(Some(Hand::Main));
++                }
++            }
++        }
+         // A carrot or warped fungus on a stick boosts the ridden pig or strider.
+         // A guest's use packets name one hand and touch no entity: the client
+         // sends one per hand and part of its click, and Interact for entities.
 diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
-index 76cf897ae5..0856dc98d5 100644
+index 76cf897ae5..5775b66b22 100644
 --- a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
 +++ b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
 @@ -642,6 +642,8 @@ impl crate::game::ServerGame<'_> {
@@ -174,29 +208,17 @@ index 76cf897ae5..0856dc98d5 100644
          let (spectator, spawn_egg) = (g.spectator(), held.item.ends_with("_spawn_egg"));
          if let Some((yaw, pitch)) = rotation {
              self.server
-@@ -658,6 +660,20 @@ impl crate::game::ServerGame<'_> {
+@@ -658,6 +660,8 @@ impl crate::game::ServerGame<'_> {
          if spectator {
              return Ok(false);
          }
-+        // A workbench in hand opens itself on an air click: the menu it shows has no block
-+        // behind it, so it carries the hand's sentinel position and lives while the item is
-+        // held. A click on a block never reaches here, so placing still works.
-+        if &*held_id == "minecraft:stonecutter" {
-+            use sunrise_gameplay_common::game::stations_common::Kind as StationKind;
-+            if self.open_station_from_hand(StationKind::Stonecutter) {
-+                return Ok(true);
-+            }
-+        } else if &*held_id == "minecraft:crafting_table" {
-+            self.common.craft_size = 3;
-+            self.server.craft_table =
-+                Some(sunrise_gameplay_common::game::stations_common::HAND_POS);
-+            return Ok(true);
-+        }
++        // A workbench or stonecutter in hand opens itself on an air click: see
++        // `use_item_as_player`, which every path (local player included) reaches.
          // SpawnEggItem.use calls ServerLevel.mayInteract at its own fluid ray's position.
          if spawn_egg {
              let hit = self
 diff --git a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
-index 2b9a941adc..87a9dd1d95 100644
+index 2b9a941adc..140351ebbc 100644
 --- a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
 +++ b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
 @@ -95,8 +95,18 @@ pub struct GuestCrafting {
@@ -264,7 +286,7 @@ index 2b9a941adc..87a9dd1d95 100644
              let Some(host) = self.server.lan.as_mut() else {
                  return true;
              };
-@@ -1955,12 +1981,35 @@ impl crate::game::ServerGame<'_> {
+@@ -1955,12 +1981,36 @@ impl crate::game::ServerGame<'_> {
          if full {
              self.lan_send_table_content(conn);
          }
@@ -278,7 +300,8 @@ index 2b9a941adc..87a9dd1d95 100644
 +            play.crafting.last_grid = Some(grid);
 +        }
 +        // 补全: the craft used the grid up, put the same layout back from the
-+        // inventory. Nothing happens when the inventory cannot fill it.
++        // inventory. The buttons live off the grid and the result slot, so vanilla's
++        // double-click craft-all chain is untouched.
 +        if emptied {
 +            self.crafting_refill(conn);
 +        }
@@ -300,7 +323,7 @@ index 2b9a941adc..87a9dd1d95 100644
          let name = &self
              .res
              .facts()
-@@ -2576,6 +2625,143 @@ use sunrise_gameplay_common::game::native_hooks::item_smelted::GameHooks as _;
+@@ -2576,6 +2626,143 @@ use sunrise_gameplay_common::game::native_hooks::item_smelted::GameHooks as _;
  
  use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
  
