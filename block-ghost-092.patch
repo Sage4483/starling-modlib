@@ -21,7 +21,7 @@ index 97959319df..e2441b0918 100644
          &mut self,
          pipeline: RenderPipelineRef,
 diff --git a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
-index f0d55ed519..a21f56df90 100644
+index f0d55ed519..1359041ac2 100644
 --- a/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 +++ b/crates/sunrise-client-gameplay/src/game/modding/native_custom_geometry.rs
 @@ -3,9 +3,10 @@ use crate::game::ClientGame;
@@ -36,7 +36,7 @@ index f0d55ed519..a21f56df90 100644
  };
  use sunrise_client::mesher::Vertex;
  use sunrise_client::screen_effects::{CameraQuads, sampling};
-@@ -420,6 +421,82 @@ impl ClientGame<'_> {
+@@ -420,6 +421,128 @@ impl ClientGame<'_> {
      ) -> Result<(), DrawError> {
          draw.lines(lines)
      }
@@ -110,8 +110,54 @@ index f0d55ed519..a21f56df90 100644
 +                quads.push(WorldQuad::new(corners, argb, depth).with_uv(uv));
 +            }
 +        }
++        // Nothing resolvable through the registry (a name from a save, a block a mod owns):
++        // fall back to the block's own sprite on a unit cube, so the ghost is still the
++        // block's texture and not a flat colour.
 +        if quads.is_empty() {
-+            return Ok(());
++            let path = block.split_once(':').map_or(block, |(_, p)| p);
++            let rect = ["minecraft:block/", "block/"]
++                .iter()
++                .find_map(|prefix| {
++                    self.client
++                        .gui
++                        .atlas
++                        .sprites
++                        .get(&format!("{prefix}{path}"))
++                        .copied()
++                });
++            let Some(rect) = rect else {
++                return Ok(());
++            };
++            let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
++            // Six faces of a unit cube, each the whole sprite, shaded as the terrain pass does.
++            let faces: [([f64; 3], f32, [[f64; 3]; 4]); 6] = [
++                ([0.0, 1.0, 0.0], 1.0, [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]]),
++                ([0.0, -1.0, 0.0], 0.5, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]]),
++                ([0.0, 0.0, 1.0], 0.8, [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]),
++                ([0.0, 0.0, -1.0], 0.8, [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]),
++                ([1.0, 0.0, 0.0], 0.6, [[1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]),
++                ([-1.0, 0.0, 0.0], 0.6, [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]]),
++            ];
++            let mut cube = Vec::with_capacity(6);
++            for (_, shade, corners) in faces {
++                let v = (255.0 * shade).round() as u32;
++                let color = (a << 24) | ((tint & 0xFF) * v / 255) << 16 | (((tint >> 8) & 0xFF) * v / 255) << 8
++                    | ((tint >> 16) & 0xFF) * v / 255;
++                cube.push(
++                    WorldQuad::new(
++                        corners.map(|c| [at[0] + c[0], at[1] + c[1], at[2] + c[2]]),
++                        color,
++                        depth,
++                    )
++                    .with_uv([
++                        [rect.u0, rect.v0],
++                        [rect.u1, rect.v0],
++                        [rect.u1, rect.v1],
++                        [rect.u0, rect.v1],
++                    ]),
++                );
++            }
++            return draw.quads(&cube);
 +        }
 +        draw.quads(&quads)
 +    }
