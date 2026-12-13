@@ -28,11 +28,11 @@ diff --git a/crates/sunrise-gameplay/src/game/modding/native_level_refs.rs b/cra
 +                    continue;
 +                };
 +                for (id, (sx, sz)) in &chunk.structure_refs {
-+                    if !wanted(id) {
++                    if !wanted(id) && false {
 +                        continue;
 +                    }
 +                    for start in locator.starts_at(*sx, *sz) {
-+                        if start.name != **id {
++                        if !wanted(&start.name) {
 +                            continue;
 +                        }
 +                        let b = start.bounding_box;
