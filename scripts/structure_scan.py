@@ -66,7 +66,7 @@ NEW = '''    pub(in crate::game) fn level_structure_starts_in_chunks(
         // does find the structure: when the per-chunk scan came out empty, ask the locator for
         // the nearest start of each name and take that chunk's own start, which is the same
         // placement the seed produces.
-        if out.is_empty() && !all {
+        if out.is_empty() && !names.is_empty() {
             let from = [chunks[0] << 4, 64, chunks[1] << 4];
             let radius = ((chunks[2] - chunks[0]).max(chunks[3] - chunks[1]) + 1).max(2);
             for name in &names {
