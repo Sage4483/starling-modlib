@@ -45,6 +45,10 @@ jobs:
           git apply --verbose "$GITHUB_WORKSPACE/hanhua-ui-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/hanhua-launcher-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/bundle-java-mirror-092.patch"
+          # 编译源：源码树是导出的 tarball（git init 后没有提交），build_apk 取不到 HEAD，
+          # 库就成了 `local`，store 没有 `mods-local` 的索引 —— 官方的模组编译源用不了。
+          # 这个补丁把 env 改成 setdefault，让下面传进来的 0.9.2 提交号留住。
+          git apply --verbose "$GITHUB_WORKSPACE/mods-built-091.patch"
           # 汉化：主题字体没有中文字形，四款 Geist 换成 Noto Sans SC
           fonts=crates/sunrise-theme/fonts
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf $fonts/Geist-Regular.ttf
@@ -69,6 +73,7 @@ jobs:
           grep -q 'fn put_java_runtime' crates/sunrise-client/src/preparer.rs
           grep -q 'put_java_runtime(&home)' crates/sunrise-client/src/preparer.rs
           grep -q 'jre25-android-arm64.tar.xz' packaging/android/build_apk.py
+          grep -q 'env.setdefault("SUNRISE_ANDROID_BUILD_COMMIT"' packaging/android/build_apk.py
           echo "SUNRISE_ANDROID_KEYSTORE=/tmp/kit/starling.keystore" >> $GITHUB_ENV
           echo "SUNRISE_ANDROID_KEY_ALIAS=starling" >> $GITHUB_ENV
           echo "SUNRISE_ANDROID_STORE_PASSWORD=starling123" >> $GITHUB_ENV
@@ -99,6 +104,9 @@ jobs:
         working-directory: starling
         env:
           RUSTFLAGS: -C prefer-dynamic
+          # v0.9.2 的提交（store 的 mods-<build>/index.json 就是按它建的），库和游戏都要报这个
+          SUNRISE_ANDROID_BUILD_COMMIT: 4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef
+          SUNRISE_GAME_BUILD_ID: 4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef
         run: |
           set -e
           java -version
@@ -126,6 +134,12 @@ jobs:
           lib = z.read("lib/arm64-v8a/libsunrise_mod_host.so")
           for s in [b"bmclapi2.bangbang93.com", "Starling 控制中心".encode(), "资源包".encode()]:
               print(s[:24], lib.count(s))
+          # 编译源：库要报 0.9.2 的提交，才能对上 store 的 mods-<build> 索引
+          build = b"4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef"
+          host = lib.count(build)
+          android = z.read("lib/arm64-v8a/libsunrise_android.so").count(build)
+          print("build id in libsunrise_mod_host.so", host, "in libsunrise_android.so", android)
+          assert host > 0 and android > 0, "the library does not name 0.9.2's build: the store can't serve it"
           PY
       - uses: actions/upload-artifact@v4
         with:
