@@ -1,0 +1,356 @@
+--- a/crates/starling-account/src/files.rs
++++ b/crates/starling-account/src/files.rs
+@@ -53,11 +53,56 @@
+     pub resources: String,
+ }
+ 
++/// A Chinese mirror of Mojang's servers (BMCLAPI), which Android builds use so a phone in China
++/// fetches the game at the speed its connection has rather than at Mojang's from afar. Same
++/// bytes: every file is checked against the sha1 the version file names, and the official
++/// address is kept beside each item so a mirror that cannot serve one gives way to Mojang.
++#[cfg(target_os = "android")]
++const MIRROR: &str = "https://bmclapi2.bangbang93.com";
++#[cfg(target_os = "android")]
++const MIRROR_RESOURCES: &str = "https://bmclapi2.bangbang93.com/assets";
++#[cfg(target_os = "android")]
++const OFFICIAL_META: &str = "https://piston-meta.mojang.com";
++#[cfg(target_os = "android")]
++const OFFICIAL_RESOURCES: &str = "https://resources.download.minecraft.net";
++
++/// The official addresses, for the fallback every mirror item keeps: a phone in China whose
++/// mirror cannot serve a file asks Mojang for it (`fetch_item_to`).
++const OFFICIAL_META_ALL: &str = "https://piston-meta.mojang.com";
++const OFFICIAL_RESOURCES_ALL: &str = "https://resources.download.minecraft.net";
++/// `url` fetched from the mirror Android builds use. The version file is Mojang's and names
++/// Mojang's servers; only the host changes, the path stays the same.
++#[cfg(target_os = "android")]
++fn mirrored(url: &str) -> String {
++    if let Some(rest) = url.strip_prefix(OFFICIAL_META) {
++        format!("{MIRROR}{rest}")
++    } else if let Some(rest) = url.strip_prefix(OFFICIAL_RESOURCES) {
++        format!("{MIRROR_RESOURCES}{rest}")
++    } else {
++        url.to_owned()
++    }
++}
++
++#[cfg(not(target_os = "android"))]
++fn mirrored(url: &str) -> String {
++    url.to_owned()
++}
++
+ impl Sources {
+     pub fn live() -> Self {
+-        Self {
+-            meta: "https://piston-meta.mojang.com".into(),
+-            resources: "https://resources.download.minecraft.net".into(),
++        #[cfg(target_os = "android")]
++        {
++            Self {
++                meta: MIRROR.into(),
++                resources: MIRROR_RESOURCES.into(),
++            }
++        }
++        #[cfg(not(target_os = "android"))]
++        {
++            Self {
++                meta: OFFICIAL_META.into(),
++                resources: OFFICIAL_RESOURCES.into(),
++            }
+         }
+     }
+ }
+@@ -98,6 +143,9 @@
+ /// One file to fetch: where from, where to, and what it must hash to.
+ struct Item {
+     url: String,
++    /// Where the same file is when `url` is a mirror that cannot serve it. `None` when `url` is
++    /// already Mojang's.
++    alt: Option<String>,
+     path: PathBuf,
+     sha1: String,
+     size: u64,
+@@ -256,16 +304,57 @@
+     }
+ }
+ 
++/// Once, no retry: a mirror that will not answer gives way to Mojang at once, and one that
++/// answers with the wrong bytes does too — the hash is what says so.
++fn fetch_checked_once(url: &str, sha1: &str, name: &str) -> Result<Vec<u8>, String> {
++    let mut body = Vec::new();
++    request(url, name)
++        .map_err(|(Failure::Again(e) | Failure::Final(e))| e)?
++        .read_to_end(&mut body)
++        .map_err(|_| format!("The download of {name} was cut off."))?;
++    match sha1_hex(&body) {
++        actual if actual == sha1 => Ok(body),
++        _ => Err(hash_differs(name)),
++    }
++}
++
++/// A file fetched by its URL directly (a version file, the asset index): the mirror's copy, or
++/// Mojang's when it fails. `official` is Mojang's address for the same file.
++fn fetch_checked_or(url: &str, official: &str, sha1: &str, name: &str) -> Result<Vec<u8>, String> {
++    if url == official {
++        return fetch_checked(official, sha1, name);
++    }
++    match fetch_checked_once(url, sha1, name) {
++        Ok(data) => Ok(data),
++        Err(e) => {
++            eprintln!("Starling: the mirror did not have {name} ({e}); asking Mojang");
++            fetch_checked(official, sha1, name)
++        }
++    }
++}
++
+ /// `url`'s body written to `path` as it comes, hashed on the way, through a `.part` file that
+ /// becomes `path` only once it hashes to `sha1`. A jar never sits whole in memory, so every
+ /// download worker may be fetching one.
+ fn fetch_to(url: &str, sha1: &str, name: &str, path: &Path) -> Result<(), String> {
++    fetch_to_tries(url, sha1, name, path, false)
++}
++
++/// `once`: a mirror is tried once, so a phone in China that finds it down waits for Mojang
++/// rather than for three back-offs.
++fn fetch_to_tries(
++    url: &str,
++    sha1: &str,
++    name: &str,
++    path: &Path,
++    once: bool,
++) -> Result<(), String> {
+     if let Some(dir) = path.parent() {
+         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+     }
+     let part = part_path(path);
+     let disk = |e: std::io::Error| Failure::Final(format!("{}: {e}", part.display()));
+-    let hashed = retrying(|| {
++    let attempt = || {
+         let mut body = request(url, name)?;
+         let mut file = std::fs::File::create(&part).map_err(disk)?;
+         let mut hasher = Sha1::new();
+@@ -286,7 +375,12 @@
+             .iter()
+             .map(|b| format!("{b:02x}"))
+             .collect::<String>())
+-    });
++    };
++    let hashed = if once {
++        attempt().map_err(|(Failure::Again(e) | Failure::Final(e))| e)
++    } else {
++        retrying(attempt)
++    };
+     match hashed {
+         Ok(actual) if actual == sha1 => {
+             std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))
+@@ -302,6 +396,22 @@
+     }
+ }
+ 
++/// `item`'s file: from the mirror its `url` names, or from the official server in `alt` when the
++/// mirror cannot serve it — no answer, a refusal, or bytes the sha1 does not match. The mirror is
++/// tried once: a phone in China that finds it down waits for Mojang, not for three back-offs.
++fn fetch_item_to(item: &Item, name: &str) -> Result<(), String> {
++    match &item.alt {
++        None => fetch_to(&item.url, &item.sha1, name, &item.path),
++        Some(alt) => match fetch_to_tries(&item.url, &item.sha1, name, &item.path, true) {
++            Ok(()) => Ok(()),
++            Err(e) => {
++                eprintln!("Starling: the mirror did not have {name} ({e}); asking Mojang");
++                fetch_to(alt, &item.sha1, name, &item.path)
++            }
++        },
++    }
++}
++
+ /// `path` with `.part` after it: where a file is written until it is whole.
+ fn part_path(path: &Path) -> PathBuf {
+     let mut part = path.as_os_str().to_owned();
+@@ -386,8 +496,9 @@
+         Ok(data) if pins.manifests.contains(&sha1_hex(&data)) => data,
+         _ => {
+             let sha1 = &pins.manifests[0];
+-            let data = fetch_checked(
++            let data = fetch_checked_or(
+                 &format!("{}/v1/packages/{sha1}/{v}.json", sources.meta),
++                &format!("{OFFICIAL_META_ALL}/v1/packages/{sha1}/{v}.json"),
+                 sha1,
+                 &format!("the {v} version file"),
+             )?;
+@@ -407,8 +518,10 @@
+                 "The {v} version file lists another {key} jar than Starling pins."
+             ));
+         }
++        let mirror = mirrored(url);
+         Ok(Item {
+-            url: url.into(),
++            alt: (mirror != url).then(|| url.to_owned()),
++            url: mirror,
+             path,
+             sha1: sha1.into(),
+             size: d["size"].as_u64().unwrap_or(0),
+@@ -435,8 +548,10 @@
+             if !library_applies(library) || path.contains("..") {
+                 continue;
+             }
++            let mirror = mirrored(url);
+             items.push(Item {
+-                url: url.into(),
++                alt: (mirror != url).then(|| url.to_owned()),
++                url: mirror,
+                 path: root.join("libraries").join(path),
+                 sha1: sha1.into(),
+                 size: artifact["size"].as_u64().unwrap_or(0),
+@@ -456,7 +571,7 @@
+         let data = match std::fs::read(&index_path) {
+             Ok(data) if sha1_hex(&data) == sha1 => data,
+             _ => {
+-                let data = fetch_checked(url, sha1, "the asset index")?;
++                let data = fetch_checked_or(&mirrored(url), url, sha1, "the asset index")?;
+                 write_file(&index_path, &data)?;
+                 data
+             }
+@@ -482,8 +597,11 @@
+                 reused.0 += 1;
+                 reused.1 += size;
+             }
++            let official = format!("{OFFICIAL_RESOURCES_ALL}/{}/{hash}", &hash[..2]);
++            let url = format!("{}/{}/{hash}", sources.resources, &hash[..2]);
+             items.push(Item {
+-                url: format!("{}/{}/{hash}", sources.resources, &hash[..2]),
++                alt: (url != official).then_some(official),
++                url,
+                 path,
+                 sha1: hash.into(),
+                 size,
+@@ -558,7 +676,7 @@
+                                 progress(*done);
+                             }
+                         }
+-                        fetch_to(&item.url, &item.sha1, &name, &item.path).map(|()| true)
++                        fetch_item_to(&item, &name).map(|()| true)
+                     };
+                     match result {
+                         Ok(fetched) => report(item.size, fetched),
+--- a/crates/starling-account/src/java.rs
++++ b/crates/starling-account/src/java.rs
+@@ -70,13 +70,40 @@
+     let parent = dir.parent().ok_or("the runtime's folder has no parent")?;
+     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+     let archive = dir.with_extension("tar.xz");
+-    fetch(runtime, &archive, progress, cancelled)?;
++    // The APK carries the runtime: a phone with it puts the archive here before this runs
++    // (`put_java_runtime` in the client's preparer), so the first start unpacks instead of
++    // downloading 38 MB from GitHub.
++    if archive_is(runtime, &archive) {
++        progress(runtime.size, runtime.size);
++    } else {
++        fetch(runtime, &archive, progress, cancelled)?;
++    }
+     let unpacked = unpack(&archive, dir);
+     let _ = std::fs::remove_file(&archive);
+     unpacked?;
+     std::fs::write(dir.join(INSTALLED), runtime.sha256).map_err(|e| e.to_string())
+ }
+ 
++/// Whether `path` is already the archive `runtime` names, whole and unaltered.
++fn archive_is(runtime: &Runtime, path: &Path) -> bool {
++    let Ok(mut file) = std::fs::File::open(path) else {
++        return false;
++    };
++    if file.metadata().map(|m| m.len()).unwrap_or(0) != runtime.size {
++        return false;
++    }
++    let mut hasher = Sha256::new();
++    let mut buffer = vec![0; 1 << 16];
++    loop {
++        match file.read(&mut buffer) {
++            Ok(0) => break,
++            Ok(n) => hasher.update(&buffer[..n]),
++            Err(_) => return false,
++        }
++    }
++    format!("{:x}", hasher.finalize()) == runtime.sha256
++}
++
+ /// The archive into `path`, through a `.part` file, checked as it streams; tried again from the
+ /// start when the network drops ([`crate::files::retrying`]).
+ fn fetch(
+--- a/crates/sunrise-client/src/preparer.rs
++++ b/crates/sunrise-client/src/preparer.rs
+@@ -124,6 +124,39 @@
+     }
+ }
+ 
++/// The Java runtime the APK carries (`assets/jre25-android-arm64.tar.xz`), put where
++/// `starling_account::java::install` looks for the archive before it downloads one: the first
++/// start on a phone then unpacks 38 MB instead of fetching it from GitHub (which a phone in
++/// China often cannot reach). The size is checked here and the hash by `java::install` itself,
++/// so a stale asset or a torn copy falls back to the download.
++fn put_java_runtime(home: &Path) {
++    let Some(bytes) = crate::platform::asset("jre25-android-arm64.tar.xz") else {
++        return;
++    };
++    let Some(runtime) = starling_account::java::android_runtime(std::env::consts::ARCH) else {
++        return;
++    };
++    if bytes.len() as u64 != runtime.size {
++        log::warn!(
++            "Sunrise: the APK's Java runtime is {} bytes, not {}; the first start will download it",
++            bytes.len(),
++            runtime.size
++        );
++        return;
++    }
++    let target = home.join("jre25.tar.xz");
++    if std::fs::metadata(&target).is_ok_and(|m| m.len() == runtime.size) {
++        return;
++    }
++    match std::fs::create_dir_all(home).and_then(|()| std::fs::write(&target, &bytes)) {
++        Ok(()) => log::info!("Sunrise: the APK's Java runtime put in {}", target.display()),
++        Err(e) => log::warn!(
++            "Sunrise: the APK's Java runtime could not be put in {}: {e}",
++            target.display()
++        ),
++    }
++}
++
+ fn run(resources: &Path, started: Instant) -> Result<(), String> {
+     let runtime = starling_account::java::android_runtime(std::env::consts::ARCH)
+         .ok_or("No Java runtime is available for this architecture.")?;
+@@ -137,6 +170,7 @@
+         return Err("The app's exporter bundle is missing, outdated or damaged. Install the current APK again.".into());
+     }
+     let jre = home.join("jre25");
++    put_java_runtime(&home);
+     starling_account::java::install(
+         runtime,
+         &jre,
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -332,6 +332,15 @@
+         manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+         for name in ["manifest.json", *sorted(manifest["classes"])]:
+             kit.write(bundle / name, "exporters/" + name)
++    # The Java runtime the first start would otherwise download (38 MB from GitHub): putting it
++    # in the APK means a phone in China unpacks it instead (`put_java_runtime` in the preparer,
++    # `starling_account::java::install`). Left out when the file is not staged, and then the
++    # download as before.
++    jre = HERE / "jre" / "jre25-android-arm64.tar.xz"
++    if jre.is_file():
++        shutil.copyfile(jre, folder / jre.name)
++    else:
++        print("build_apk: no jre25-android-arm64.tar.xz staged; the first start will download it")
+     zip_folder(HERE.parent / "lowbudget" / "pack", folder / "lowbudget.zip")
+     zip_folder(HERE.parent / "shaderpacks" / "starling-visuals", folder / "StarlingVisuals.zip")
+     shutil.copyfile(folder / "StarlingVisuals.zip", out / "StarlingVisuals.zip")
+@@ -428,6 +437,9 @@
+         "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
+         "--version-code", VERSION_CODE, "--version-name", version_name(variant),
+         *debug,
++        # The Java runtime in assets is already xz'd: deflating it again costs build time and
++        # buys nothing.
++        "-0", ".xz",
+         "-A", assets,
+         *sorted(compiled.glob("*.flat")),
+     )
