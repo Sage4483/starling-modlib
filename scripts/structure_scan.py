@@ -16,16 +16,18 @@ NEW = '''    pub(in crate::game) fn level_structure_starts_in_chunks(
         chunks: [i32; 4],
         structure: &str,
     ) -> Option<Vec<mod_api::StructureStartInfo>> {
-        // A client host has no logical server world, so the server-only guard would refuse
-        // every query here; this is the read that works on both sides.
-        self.native_level_read_world(level)?;
+        // The starts come from the seed through the generator, not from a loaded chunk, so no
+        // world guard is needed here: asking for the world refused every query on the client
+        // and left the scan with nothing at all.
         let names = self.structure_names(&normalized_selector(structure));
         let active = level.dimension() == self.common.dim.key();
         let locator = if active {
             self.common.end.locator()
         } else {
             self.server.levels.0.parked_locator_of(level.dimension_id())
-        }?;
+        }
+        .or_else(|| self.common.end.locator())
+        .or_else(|| self.server.levels.0.parked_locator_of(level.dimension_id()))?;
         // `*` is the diagnostics wildcard: every start the generator reports here, whatever its
         // name, so a caller can tell "no structure nearby" from "the filter matched nothing".
         let all = structure == "*";
