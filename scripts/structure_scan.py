@@ -16,7 +16,9 @@ NEW = '''    pub(in crate::game) fn level_structure_starts_in_chunks(
         chunks: [i32; 4],
         structure: &str,
     ) -> Option<Vec<mod_api::StructureStartInfo>> {
-        self.native_level_world(level)?;
+        // A client host has no logical server world, so the server-only guard would refuse
+        // every query here; this is the read that works on both sides.
+        self.native_level_read_world(level)?;
         let names = self.structure_names(&normalized_selector(structure));
         let active = level.dimension() == self.common.dim.key();
         let locator = if active {
