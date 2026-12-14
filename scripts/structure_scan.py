@@ -62,6 +62,46 @@ NEW = '''    pub(in crate::game) fn level_structure_starts_in_chunks(
                 }
             }
         }
+        // A client world's generator answers `starts_at` with nothing here, while `/locate`
+        // does find the structure: when the per-chunk scan came out empty, ask the locator for
+        // the nearest start of each name and take that chunk's own start, which is the same
+        // placement the seed produces.
+        if out.is_empty() && !all {
+            let from = [chunks[0] << 4, 64, chunks[1] << 4];
+            let radius = ((chunks[2] - chunks[0]).max(chunks[3] - chunks[1]) + 1).max(2);
+            for name in &names {
+                let Some((_, at)) = locator.locate(std::slice::from_ref(name), from, radius)
+                else {
+                    continue;
+                };
+                let (sx, sz) = (at[0] >> 4, at[2] >> 4);
+                let Some(start) = locator.structure_start(name, sx, sz) else {
+                    continue;
+                };
+                let b = start.bounding_box;
+                if out
+                    .iter()
+                    .any(|s| s.structure == start.name && s.min == b.min && s.max == b.max)
+                {
+                    continue;
+                }
+                let pieces = start
+                    .pieces
+                    .iter()
+                    .map(|p| {
+                        let pb = p.bounding_box();
+                        mod_api::StructurePieceInfo::new(pb.min, pb.max)
+                    })
+                    .collect();
+                out.push(mod_api::StructureStartInfo::new(
+                    start.name.clone(),
+                    [sx << 4, 0, sz << 4],
+                    b.min,
+                    b.max,
+                    pieces,
+                ));
+            }
+        }
         Some(out)
     }
 '''
