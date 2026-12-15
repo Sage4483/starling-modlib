@@ -1,290 +1,243 @@
 #!/usr/bin/env python3
-"""Frontier's world map moves under the fingers like a picture, and nothing else moves it.
+"""Frontier's world map: one finger drags the picture, two fingers zoom it.
 
-Three edits to the staged tree, applied after `structure_scan.py`:
-
-1. `crates/sunrise-client/src/touch.rs`: `TouchPointer` learns the pinch and a "picture" mode.
-   In picture mode the first finger always drags (a vertical drag never turns into a wheel,
-   which zoomed), and a second finger turns the span between them into wheel steps: spreading
-   zooms in, closing zooms out, one step per `PINCH_PIXELS_PER_STEP`. Each step is exactly one
-   wheel step, the zoom turns about the two fingers' middle, and the first finger lets go of
-   the picture before the pinch starts so a pinch never pans as well.
-2. `crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs`: Frontier's own screen puts
-   the pointer in that picture mode, and the first finger drags from the moment it lands.
-3. The Frontier mod's source (`mods-0.9.2/frontier.smod`, packed in this repository): its map
-   keeps only what the gestures feed it — a finger moving moves the picture, a wheel step zooms
-   about it. Its own keyboard panning is gone.
+`android_menu_touch` hands the map screen to `picture_touch` before its own gestures (a drag
+turning into a wheel, a row's tap) ever see the finger, so the map never receives two ideas of
+what a finger means. Nothing of the map's old control is kept: no drag flag, no key pans it,
+and no finger reaches it as a wheel except the pinch this adds.
 """
-
 import pathlib
 import sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+FILE = ROOT / "crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
 
+FIELD = '    pub touch_shield: bool,\n'
+FIELD_NEW = "    /// Frontier's map under the fingers (`picture_touch`).\n    pub picture: PictureTouch,\n    pub touch_shield: bool,\n"
 
-def edit(path: str, old: str, new: str) -> None:
-    file = ROOT / path
-    text = file.read_text()
-    if old not in text:
-        raise SystemExit(f"{path}: anchor not found: {old.splitlines()[0]!r}")
-    if text.count(old) != 1:
-        raise SystemExit(f"{path}: anchor is not unique: {old.splitlines()[0]!r}")
-    file.write_text(text.replace(old, new))
-    print(f"patched {path}")
+HOOK = '        self.android_sync_pointer();\n        let point = [t.location.x as f32, t.location.y as f32];\n'
+HOOK_NEW = "        self.android_sync_pointer();\n        let point = [t.location.x as f32, t.location.y as f32];\n        // Frontier's world map is a picture: the fingers go there before any menu gesture can\n        // read them as a scroll or a row's press.\n        if self.picture_touch(t, events, id) {\n            self.android_menu_touch_release(t.phase);\n            return;\n        }\n"
 
+BLOCK = r"""// --- Frontier's world map: one finger drags the picture, two fingers zoom it. ---
+//
+// The map is a picture, not a list: nothing on it scrolls, and a finger never means "wheel"
+// there. So the whole of its touch control lives here, and `android_menu_touch` hands the map
+// screen to it before any of the menu gestures (a drag turning into a wheel, a row's tap) can
+// see the finger. That is what keeps one idea of what a finger does on that screen.
 
-TOUCH = "crates/sunrise-client/src/touch.rs"
-
-# The fields of a pinch, and of the picture mode.
-edit(
-    TOUCH,
-    """    /// A finger held still presses ([`TouchPointer::set_hold_presses`]).
-    hold_presses: bool,
-}""",
-    """    /// A finger held still presses ([`TouchPointer::set_hold_presses`]).
-    hold_presses: bool,
-    /// The second finger of a pinch, and where it was last seen.
-    pinch: Option<u64>,
-    pinch_at: [f32; 2],
-    /// The span between the two fingers when the last zoom step was counted.
-    pinch_span: f32,
-    /// Wheel pixels a pinch has made that no step has spent yet.
-    pinch_wheel: f32,
-    /// A pinch took the pointer finger over: it does nothing until it lifts.
-    pinched: bool,
-    /// The screen under the fingers is a picture to move (Frontier's map): the first finger
-    /// always drags, so it never turns into a wheel, and two fingers zoom about their middle.
-    picture: bool,
-}""",
-)
-
-# The step of a pinch, before the pointer's own.
-edit(
-    TOUCH,
-    """        now: Instant,
-    ) -> Vec<Pointer> {
-        match phase {""",
-    """        now: Instant,
-    ) -> Vec<Pointer> {
-        if let Some(out) = self.pinch_step(id, phase, p) {
-            return out;
-        }
-        match phase {""",
-)
-
-# A picture's finger never scrolls: it drags, whichever way it goes.
-edit(
-    TOUCH,
-    """                    if self.scroll_only || (!sideways && !self.drag) {""",
-    """                    if self.picture && !self.scroll_only {
-                        self.gesture = Gesture::Drag;
-                        out.push(Pointer::Press);
-                    } else if self.scroll_only || (!sideways && !self.drag) {""",
-)
-
-# Lifting the pointer finger after a pinch leaves nothing behind.
-edit(
-    TOUCH,
-    """            TouchPhase::Ended | TouchPhase::Cancelled if self.owns(id) => {
-                self.finger = None;
-                self.drag = false;
-                self.scroll_only = false;""",
-    """            TouchPhase::Ended | TouchPhase::Cancelled if self.owns(id) => {
-                self.finger = None;
-                self.pinch = None;
-                self.pinched = false;
-                self.drag = false;
-                self.scroll_only = false;""",
-)
-
-# A window that loses its fingers keeps no pinch either.
-edit(
-    TOUCH,
-    """        let held = self.finger.is_some() && self.gesture == Gesture::Drag;
-        self.finger = None;
-        self.drag = false;""",
-    """        let held = self.finger.is_some() && self.gesture == Gesture::Drag;
-        self.finger = None;
-        self.pinch = None;
-        self.pinched = false;
-        self.drag = false;""",
-)
-
-# The picture mode, beside the other landing rules.
-edit(
-    TOUCH,
-    """    /// The finger that just landed scrolls whichever way it moves (it is on a list's button, which""",
-    """    /// The screen shows a picture that moves under the fingers: the first finger drags whichever
-    /// way it goes (never a wheel), and a pinch zooms about the two fingers' middle. Set on the
-    /// event, so closing the screen puts the pointer back to its plain ways.
-    pub fn set_picture(&mut self, on: bool) {
-        self.picture = on;
-    }
-
-    /// The finger that just landed scrolls whichever way it moves (it is on a list's button, which""",
-)
-
-# The pinch itself, beside the long press.
-edit(
-    TOUCH,
-    """    /// Each frame: a pointer held still past [`HOLD`] presses (a long press, then a drag).""",
-    """    /// The pinch, when `id` is one of its two fingers: the pointer finger is held to nothing
-    /// until it lifts, and the second finger's distance from it turns into wheel steps, which
-    /// the screen below reads as a zoom about the two fingers' middle.
-    ///
-    /// `None` when `id` is not the pointer and not a pinch's second finger, or when there is no
-    /// pinch and no pointer to pinch with: the plain step handles it then.
-    fn pinch_step(&mut self, id: u64, phase: TouchPhase, p: [f32; 2]) -> Option<Vec<Pointer>> {
-        let pointer = self.finger?;
-        if id == pointer {
-            if !self.pinched {
-                return None;
-            }
-            self.last = p;
-            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                // The pointer finger lets go: the pinch ends with it, and nothing is clicked.
-                self.finger = None;
-                self.pinch = None;
-                self.pinched = false;
-                self.drag = false;
-                self.scroll_only = false;
-                self.slider = false;
-                return Some(Vec::new());
-            }
-            if self.pinch.is_none() {
-                return Some(Vec::new());
-            }
-            let mut out = vec![Pointer::Move(midway(p, self.pinch_at))];
-            out.extend(self.zoom_to(dist(p, self.pinch_at)));
-            return Some(out);
-        }
-        match phase {
-            TouchPhase::Started if self.pinch.is_none() => {
-                self.pinch = Some(id);
-                self.pinch_at = p;
-                self.pinch_span = dist(p, self.last);
-                self.pinch_wheel = 0.0;
-                self.pinched = true;
-                let mut out = Vec::new();
-                if self.gesture == Gesture::Drag {
-                    // The picture lets go of the first finger before it zooms, so a pinch never
-                    // drags the map as well.
-                    self.gesture = Gesture::Undecided;
-                    out.push(Pointer::Release);
-                }
-                out.push(Pointer::Move(midway(self.last, p)));
-                Some(out)
-            }
-            TouchPhase::Moved if self.pinch == Some(id) => {
-                self.pinch_at = p;
-                let mut out = vec![Pointer::Move(midway(self.last, p))];
-                out.extend(self.zoom_to(dist(p, self.last)));
-                Some(out)
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled if self.pinch == Some(id) => {
-                self.pinch = None;
-                Some(Vec::new())
-            }
-            _ => Some(Vec::new()),
-        }
-    }
-
-    /// The wheel steps the span between the fingers has made since the last one: spreading
-    /// zooms in (the wheel turns up), closing zooms out. One step every
-    /// [`PINCH_PIXELS_PER_STEP`] pixels, so a slow pinch does not race the zoom through its
-    /// steps, and each step is exactly one wheel step, so the screen below zooms one step.
-    fn zoom_to(&mut self, span: f32) -> Vec<Pointer> {
-        let change = span - self.pinch_span;
-        self.pinch_span = span;
-        self.pinch_wheel += change;
-        let mut out = Vec::new();
-        while self.pinch_wheel.abs() >= PINCH_PIXELS_PER_STEP {
-            let step = if self.pinch_wheel > 0.0 {
-                PINCH_PIXELS_PER_STEP
-            } else {
-                -PINCH_PIXELS_PER_STEP
-            };
-            self.pinch_wheel -= step;
-            out.push(Pointer::Scroll(if step > 0.0 {
-                WHEEL_PIXELS_PER_STEP
-            } else {
-                -WHEEL_PIXELS_PER_STEP
-            }));
-        }
-        out
-    }
-
-    /// Each frame: a pointer held still past [`HOLD`] presses (a long press, then a drag).""",
-)
-
-# How far the fingers spread for one zoom step.
-edit(
-    TOUCH,
-    """/// The game turns this many wheel pixels into one wheel step...""",
-    """/// How far two fingers spread, in window pixels, for the screen to see one wheel step when
-/// they pinch (Frontier's map zooms a step at a time).
-const PINCH_PIXELS_PER_STEP: f32 = 48.0;
-/// The game turns this many wheel pixels into one wheel step...""",
-)
-
-# The middle of two fingers, beside `dist`.
-edit(
-    TOUCH,
-    """fn dist(""",
-    """/// The point between two fingers: a pinch zooms about it, so the picture stays under them.
-fn midway(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
-    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+/// The fingers on Frontier's map, and how far they have moved since the last frame.
+#[derive(Default)]
+pub(super) struct PictureTouch {
+    /// Every finger down, where it is, in window pixels.
+    fingers: Vec<(u64, [f32; 2])>,
+    /// The first finger holds the left button down on the picture.
+    down: bool,
+    /// The point the last frame put the cursor on.
+    at: Option<[f32; 2]>,
+    /// How far apart the two fingers were last frame, and how much that changed since the
+    /// last wheel step was sent: a pinch steps the zoom, it does not slide it.
+    span: Option<f32>,
+    pinch: f32,
 }
 
-fn dist(""",
-)
-
-# The first finger of Frontier's screen drags from the start.
-TOUCH_MOD = "crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs"
-edit(
-    TOUCH_MOD,
-    """        if t.phase == TouchPhase::Started && !self.client.touch.pointer.down() {
-            if self.on_scrollbar(p) {""",
-    """        if t.phase == TouchPhase::Started && !self.client.touch.pointer.down() {
-            if self.map_pans_under_a_finger() {
-                // Frontier's map moves like a picture: a finger drags it whichever way it goes
-                // (a vertical drag used to turn into a wheel, which zoomed), two fingers pinch.
-                self.client.touch.pointer.prefer_drag();
-            } else if self.on_scrollbar(p) {""",
-)
-
-edit(
-    TOUCH_MOD,
-    """    pub(super) fn touch_menu_pointer(
+impl crate::game::ClientGame<'_> {
+    /// Deals with a touch on Frontier's map, and says whether it was the map's.
+    ///
+    /// One finger presses at once and then drags the picture one to one, whichever way it
+    /// goes: no slop, no axis, no wheel. A second finger lets go of the button (so the
+    /// picture stops following the first) and pinches: every 48 pixels the fingers move apart
+    /// is one wheel step about the point between them, which the map zooms about, keeping what
+    /// is under the fingers under them.
+    fn picture_touch(
         &mut self,
-        events: &dyn EventLoopCtl,
+        t: &Touch,
+        events: &dyn super::event_loop::EventLoopCtl,
         id: WindowId,
-        t: &winit::event::Touch,
-        p: [f32; 2],
-        slop: f32,
-    ) {""",
-    """    /// Whether the open screen is Frontier's, whose map is moved like a picture under a finger.
-    fn map_pans_under_a_finger(&self) -> bool {
-        self.mod_screen() == Some("frontier")
+    ) -> bool {
+        const PINCH_STEP: f32 = 48.0;
+        const WHEEL_STEP: f32 = 30.0;
+        let map = self.mod_screen() == Some("frontier") && !self.client.mobile.ui.virtual_mouse;
+        if !map {
+            // The map closed under the fingers: let go of the picture, or the game would keep
+            // a button down on whatever screen came next.
+            self.picture_let_go(events, id, t.device_id);
+            return false;
+        }
+        let point = [t.location.x as f32, t.location.y as f32];
+        let ending = matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        {
+            let p = &mut self.client.mobile.picture;
+            match t.phase {
+                TouchPhase::Started => {
+                    p.fingers.retain(|(f, _)| *f != t.id);
+                    p.fingers.push((t.id, point));
+                }
+                _ => match p.fingers.iter_mut().find(|(f, _)| *f == t.id) {
+                    Some(f) => f.1 = point,
+                    // A finger that was not the map's when it landed is not the map's now.
+                    None => return true,
+                },
+            }
+            if ending {
+                p.fingers.retain(|(f, _)| *f != t.id);
+            }
+        }
+        let mut go = None;
+        let mut button = None;
+        let mut wheel = 0.0f32;
+        {
+            let p = &mut self.client.mobile.picture;
+            if p.fingers.len() >= 2 {
+                // Two fingers: the picture holds still under neither of them and the pinch
+                // zooms. The button goes up first, so a pan cannot ride along with the zoom.
+                if p.down {
+                    p.down = false;
+                    button = Some(false);
+                }
+                let a = p.fingers[0].1;
+                let b = p.fingers[1].1;
+                let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                let span = (a[0] - b[0]).hypot(a[1] - b[1]);
+                let last = p.span.unwrap_or(span);
+                p.span = Some(span);
+                p.pinch += span - last;
+                while p.pinch >= PINCH_STEP {
+                    p.pinch -= PINCH_STEP;
+                    wheel += WHEEL_STEP;
+                }
+                while p.pinch <= -PINCH_STEP {
+                    p.pinch += PINCH_STEP;
+                    wheel -= WHEEL_STEP;
+                }
+                p.at = Some(mid);
+                go = Some(mid);
+            } else if let Some((_, finger)) = p.fingers.first().copied() {
+                p.span = None;
+                p.pinch = 0.0;
+                // The first finger presses where it landed: from there it drags the picture.
+                if t.phase == TouchPhase::Started && !p.down {
+                    p.down = true;
+                    button = Some(true);
+                }
+                p.at = Some(finger);
+                go = Some(finger);
+            }
+            if p.fingers.is_empty() {
+                p.span = None;
+                p.pinch = 0.0;
+                p.at = None;
+                if p.down {
+                    p.down = false;
+                    button = Some(false);
+                }
+            }
+        }
+        if let Some(at) = go {
+            self.picture_cursor(events, id, t.device_id, at);
+        }
+        if let Some(down) = button {
+            self.picture_button(events, id, t.device_id, down);
+        }
+        if wheel != 0.0 {
+            self.handle_window_event(
+                events,
+                id,
+                WindowEvent::MouseWheel {
+                    device_id: t.device_id,
+                    delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                        0.,
+                        f64::from(wheel),
+                    )),
+                    phase: TouchPhase::Moved,
+                },
+                InputOrigin::User,
+            );
+        }
+        true
     }
 
-    pub(super) fn touch_menu_pointer(
+    /// Puts the cursor at `at`, where the game's mouse would be under a finger.
+    fn picture_cursor(
         &mut self,
-        events: &dyn EventLoopCtl,
+        events: &dyn super::event_loop::EventLoopCtl,
         id: WindowId,
-        t: &winit::event::Touch,
-        p: [f32; 2],
-        slop: f32,
-    ) {""",
-)
+        device_id: winit::event::DeviceId,
+        at: [f32; 2],
+    ) {
+        self.handle_window_event(
+            events,
+            id,
+            WindowEvent::CursorMoved {
+                device_id,
+                position: winit::dpi::PhysicalPosition::new(f64::from(at[0]), f64::from(at[1])),
+            },
+            InputOrigin::User,
+        );
+    }
 
-# The picture mode follows the open screen, on every event.
-edit(
-    TOUCH_MOD,
-    """        for mouse in self.client.touch.pointer.event(t, slop, Instant::now()) {""",
-    """        // The picture mode follows the screen: Frontier's map takes every touch as a picture's.
-        self.client.touch.pointer.set_picture(self.map_pans_under_a_finger());
-        for mouse in self.client.touch.pointer.event(t, slop, Instant::now()) {""",
-)
+    /// Presses or lets go of the left button, as a finger on the picture would.
+    fn picture_button(
+        &mut self,
+        events: &dyn super::event_loop::EventLoopCtl,
+        id: WindowId,
+        device_id: winit::event::DeviceId,
+        down: bool,
+    ) {
+        self.handle_window_event(
+            events,
+            id,
+            WindowEvent::MouseInput {
+                device_id,
+                button: MouseButton::Left,
+                state: if down {
+                    ElementState::Pressed
+                } else {
+                    ElementState::Released
+                },
+            },
+            InputOrigin::User,
+        );
+    }
 
-print("map gestures: done")
+    /// Lets go of the picture when the map is gone, with the cursor where it was.
+    fn picture_let_go(
+        &mut self,
+        events: &dyn super::event_loop::EventLoopCtl,
+        id: WindowId,
+        device_id: winit::event::DeviceId,
+    ) {
+        let (down, at) = {
+            let p = &mut self.client.mobile.picture;
+            let was = (p.down, p.at);
+            p.fingers.clear();
+            p.span = None;
+            p.pinch = 0.0;
+            p.at = None;
+            p.down = false;
+            was
+        };
+        if let (true, Some(at)) = (down, at) {
+            self.picture_cursor(events, id, device_id, at);
+            self.picture_button(events, id, device_id, false);
+        }
+    }
+}"""
+
+
+def main() -> int:
+    text = FILE.read_text()
+    if "picture_touch" in text:
+        print("map gestures: already applied")
+        return 0
+    for old, new in ((FIELD, FIELD_NEW), (HOOK, HOOK_NEW)):
+        if text.count(old) != 1:
+            raise SystemExit(f"map gestures: anchor not found once: {old[:60]!r}")
+        text = text.replace(old, new)
+    text = text.rstrip("\n") + "\n\n" + BLOCK.rstrip("\n") + "\n"
+    FILE.write_text(text)
+    print("map gestures: picture mode installed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
