@@ -86,6 +86,7 @@ jobs:
           git apply --verbose "$GITHUB_WORKSPACE/blueprint-list-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/block-ghost-092.patch"
           python3 "$GITHUB_WORKSPACE/scripts/structure_scan.py"
+          python3 "$GITHUB_WORKSPACE/scripts/pick_peek.py"
           # 汉化：主题字体没有中文字形，四款 Geist 换成 Noto Sans SC 子集
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf crates/sunrise-theme/fonts/Geist-Regular.ttf
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf crates/sunrise-theme/fonts/Geist-Medium.ttf
