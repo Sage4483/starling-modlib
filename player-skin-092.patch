@@ -1,5 +1,5 @@
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..a9441960f5 100644
+index da9c2eff0c..00e324261c 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -91,6 +91,8 @@ impl crate::game::ServerGame<'_> {
@@ -86,6 +86,97 @@ index da9c2eff0c..a9441960f5 100644
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
+@@ -845,6 +881,25 @@ impl crate::game::ServerGame<'_> {
+         let other = other.into_iter().filter_map(&mut represent).collect();
+         outcome.map(|outcome| ScopedActionResult::new(outcome, held, other, unrepresentable))
+     }
++    /// Sets a fake's held keys (a client's `ServerboundPlayerInput` flags), which its own travel
++    /// reads instead of a move report.
++    pub fn player_set_fake_input(&mut self, player: PlayerRef, keys: u8) -> bool {
++        if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
++            return false;
++        }
++        let Some(host) = self.server.lan.as_mut() else {
++            return false;
++        };
++        let Some(index) = host.hub.guests.iter().position(|g| {
++            g.is_fake()
++                && g.uuid == player.fields().uuid
++                && g.entity_id as u32 == player.fields().entity.id()
++        }) else {
++            return false;
++        };
++        host.hub.guests.update(index, |g| g.input = keys);
++        true
++    }
+     /// Remove a fake without treating it as a disconnect or saving it.
+     pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
+         if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs
+index 767f70eb35..e2f5e58394 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs
+@@ -414,6 +414,15 @@ impl crate::game::ServerGame<'_> {
+     /// have already run their fall checks; the body still walks their history
+     /// for `Entity.applyEffectsFromBlocks` and the movement a glide reads.
+     pub fn guest_server_tick(&mut self, conn: u32, body: bool) {
++        // A fake player has no client to report a move or a key press, so its own held keys
++        // (`Host::player_set_fake_input`) drive its travel: the server is its client.
++        let fake_keys = self
++            .server
++            .lan
++            .as_ref()
++            .and_then(|host| host.hub.guest(conn))
++            .filter(|g| g.is_fake())
++            .map(|g| g.input);
+         // The last move's fall stands in for the server's delta movement.
+         let Some(host) = self.server.lan.as_mut() else {
+             return;
+@@ -716,7 +725,27 @@ impl crate::game::ServerGame<'_> {
+             events.append(&mut player.events);
+             player.carry_client_movement(tick_movement);
+             let side = server_game_side!(game);
+-            let _ = motion_world!(game, side, player).server_travel();
++            match fake_keys {
++                // Its keys are its input: forward/back/left/right axes, jump and sneak from the
++                // same flags a client's `ServerboundPlayerInput` sets, so the travel is the one a
++                // connected player's would be — gravity, friction, collisions and all.
++                Some(keys) => {
++                    let axis = |low: u8, high: u8| {
++                        f64::from(u8::from(keys & low != 0)) - f64::from(u8::from(keys & high != 0))
++                    };
++                    player.jumping = keys & 16 != 0;
++                    player.shift_key_down = keys & 32 != 0;
++                    let input = sunrise_core::geometry::Vec3::new(
++                        axis(4, 8),
++                        0.0,
++                        axis(1, 2),
++                    );
++                    let _ = motion_world!(game, side, player).fake_travel(input);
++                }
++                None => {
++                    let _ = motion_world!(game, side, player).server_travel();
++                }
++            }
+             game.finish_guest_damage();
+             // Player.aiStep's entity contacts run with the player's body,
+             // even when the level and its mobs are frozen. Flush their damage
+diff --git a/crates/sunrise-mod-vocab/src/host/player_fakes.rs b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
+index eea0a72188..3980b0f15d 100644
+--- a/crates/sunrise-mod-vocab/src/host/player_fakes.rs
++++ b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
+@@ -44,4 +44,11 @@ pub trait PlayerFakesBackendMut {
+     /// Side: server.
+     /// Remove a fake without treating it as a disconnect or saving it.
+     fn player_remove_fake(&mut self, player: PlayerRef) -> bool;
++    /// Side: server.
++    /// Sets a fake player's held keys, the flags a client's `ServerboundPlayerInput` carries
++    /// (forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64). Its own travel
++    /// reads them the way a connected player's would: the fake walks, falls and collides by the
++    /// world's own physics instead of being moved by teleports. False for a player that is not a
++    /// fake, or a stale handle.
++    fn player_set_fake_input(&mut self, player: PlayerRef, keys: u8) -> bool;
+ }
 diff --git a/crates/sunrise-mod-vocab/src/host/players.rs b/crates/sunrise-mod-vocab/src/host/players.rs
 index 7f6503f42e..e6836bbabf 100644
 --- a/crates/sunrise-mod-vocab/src/host/players.rs
@@ -170,3 +261,24 @@ index 5ab8c411ac..05990a7bae 100644
      /// ServerPlayer.getTabListDisplayName: the nickname, if any, as mods format it.
      fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
          let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);
+diff --git a/crates/sunrise-sim/src/motion/integrate.rs b/crates/sunrise-sim/src/motion/integrate.rs
+index 5343e9890e..d326a02b22 100644
+--- a/crates/sunrise-sim/src/motion/integrate.rs
++++ b/crates/sunrise-sim/src/motion/integrate.rs
+@@ -456,6 +456,16 @@ impl MotionWorld<'_, '_, '_> {
+         }
+         Ok(())
+     }
++    /// A fake player's own travel: as [`Self::server_travel`], but the move the travel makes is
++    /// kept instead of rolled back, because the server stands in for the client this player does
++    /// not have. `input` is its key axes `[strafe, forward]`, each -1, 0 or 1; jumping and
++    /// sneaking come from the body's own flags, as they do for a connected client.
++    pub fn fake_travel(&mut self, input: Vec3) -> Result<()> {
++        self.player.server_copy = true;
++        let travelled = self.player_travel(input);
++        self.player.server_copy = false;
++        travelled
++    }
+     /// `LivingEntity.checkAutoSpinAttack`: the first living entity in the
+     /// box swept this tick takes the hit and ends the spin, bouncing the
+     /// player back at a fifth of its speed; a wall ends it too.
