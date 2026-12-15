@@ -1,0 +1,172 @@
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+index da9c2eff0c..a9441960f5 100644
+--- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+@@ -91,6 +91,8 @@ impl crate::game::ServerGame<'_> {
+         host.poses.remove(&guest.conn);
+         host.mob_players.retain(|_, conn| *conn != guest.conn);
+         self.server.guest_combat.0.remove(&guest.conn);
++        // The list entry its announcement added goes with it.
++        host.hub.unannounce_fake(guest.uuid);
+     }
+     pub(in crate::game) fn fake_action_actor(
+         &self,
+@@ -157,6 +159,18 @@ impl crate::game::ServerGame<'_> {
+     }
+     /// Create or retrieve a connectionless player for the level currently in place.
+     pub fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef> {
++        self.fake_player_with_profile(level, uuid, name, &[])
++    }
++    /// [`Self::fake_player`], listed with `properties`: a real account's profile properties, so
++    /// the list entry carries its `textures` (skin and cape) to every client. A fake already in
++    /// the level takes the new properties as well, and is announced again.
++    pub fn fake_player_with_profile(
++        &mut self,
++        level: LevelRef,
++        uuid: u128,
++        name: &str,
++        properties: &[mod_api::AccountProfileProperty],
++    ) -> Option<PlayerRef> {
+         if !self.level_in_place(level)
+             || !self.server.lan_guest_swaps.is_empty()
+             || !sunrise_sim::offline_name::valid_name(name)
+@@ -173,6 +187,14 @@ impl crate::game::ServerGame<'_> {
+         {
+             return None;
+         }
++        let profile: Vec<sunrise_core::profile::AccountProperty> = properties
++            .iter()
++            .map(|p| sunrise_core::profile::AccountProperty {
++                name: p.name.clone(),
++                value: p.value.clone(),
++                signature: p.signature.clone(),
++            })
++            .collect();
+         let host = self.server.lan.as_ref()?;
+         if host
+             .hub
+@@ -182,14 +204,24 @@ impl crate::game::ServerGame<'_> {
+         {
+             return None;
+         }
+-        if let Some(g) = host
++        if let Some(index) = host
+             .hub
+             .guests
+             .iter()
+-            .find(|g| g.uuid == uuid && g.dimension == level.dimension_id())
++            .position(|g| g.uuid == uuid && g.dimension == level.dimension_id())
+         {
+-            return (g.name == name).then_some(mod_api::__private::game::player_ref(
+-                mod_api::EntityRef::new(epoch, g.entity_id as u32),
++            let existing = &host.hub.guests[index];
++            if existing.name != name {
++                return None;
++            }
++            let entity_id = existing.entity_id;
++            let host = self.server.lan.as_mut()?;
++            host.hub
++                .guests
++                .update(index, |g| g.properties = profile.clone());
++            host.hub.announce_fake(uuid);
++            return Some(mod_api::__private::game::player_ref(
++                mod_api::EntityRef::new(epoch, entity_id as u32),
+                 uuid,
+             ));
+         }
+@@ -205,7 +237,11 @@ impl crate::game::ServerGame<'_> {
+         let conn = host.hub.lan.shared.next_id()?;
+         let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
+         guest.dimension = level.dimension_id().to_owned();
++        guest.properties = profile;
+         host.hub.guests.push(guest);
++        // Its list entry reaches everyone here, and with it the profile's skin and cape: a fake
++        // never logs in, so nothing else would announce it.
++        host.hub.announce_fake(uuid);
+         host.play.insert(
+             conn,
+             crate::game::server_side::lan_actions_server::GuestPlay::default(),
+diff --git a/crates/sunrise-mod-vocab/src/host/players.rs b/crates/sunrise-mod-vocab/src/host/players.rs
+index 7f6503f42e..e6836bbabf 100644
+--- a/crates/sunrise-mod-vocab/src/host/players.rs
++++ b/crates/sunrise-mod-vocab/src/host/players.rs
+@@ -22,6 +22,18 @@ pub trait PlayersServerHost {
+     /// Create or retrieve a connectionless player for the level currently in place.
+     fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef>;
+     /// Side: server.
++    /// [`fake_player`](Self::fake_player), listed with `properties`: a real account's profile
++    /// properties, whose `textures` give the fake's skin and cape to every client (the entry
++    /// reaches their tab lists, as a joined player's does). A fake already in the level takes the
++    /// new properties as well, and is announced again.
++    fn fake_player_with_profile(
++        &mut self,
++        level: LevelRef,
++        uuid: u128,
++        name: &str,
++        properties: &[AccountProfileProperty],
++    ) -> Option<PlayerRef>;
++    /// Side: server.
+     /// The most players who may be on at once (`PlayerList.getMaxPlayers`,
+     /// `max-players`), as the server list shows it. Logins at or above the limit
+     /// are refused unless they bypass it. None where no server is open to players
+diff --git a/crates/sunrise-sim/src/lan/hub.rs b/crates/sunrise-sim/src/lan/hub.rs
+index 5ab8c411ac..05990a7bae 100644
+--- a/crates/sunrise-sim/src/lan/hub.rs
++++ b/crates/sunrise-sim/src/lan/hub.rs
+@@ -1584,10 +1584,13 @@ impl Hub {
+     }
+ 
+     fn player_info(&self, uuid: u128, name: &str, mode: i32, latency: i32) -> play::PlayerInfo {
++        // A connected player's own record wins; else a fake player's, so the profile a fake was
++        // made with (its skin and cape) reaches the list as its entry goes out.
+         let guest = self
+             .guests
+             .iter()
+-            .find(|g| g.uuid == uuid && g.participates_online());
++            .find(|g| g.uuid == uuid && g.participates_online())
++            .or_else(|| self.guests.iter().find(|g| g.uuid == uuid && g.is_fake()));
+         play::PlayerInfo {
+             uuid,
+             name: Some(name.to_owned()),
+@@ -1609,6 +1612,41 @@ impl Hub {
+             show_hat: Some(guest.is_none_or(|g| g.info.model_customisation & 0x40 != 0)),
+         }
+     }
++    /// Tells everyone already placed about a fake player's list entry. A fake never logs in, so
++    /// nothing else announces it: this is what puts it in the tab list and hands its profile
++    /// (its skin and cape, when it was made with one) to the clients.
++    pub fn announce_fake(&mut self, uuid: u128) {
++        let Some((name, mode)) = self
++            .guests
++            .iter()
++            .find(|g| g.uuid == uuid && g.is_fake() && g.placed)
++            .map(|g| (g.name.clone(), g.game_mode))
++        else {
++            return;
++        };
++        let packet = C::PlayerInfoUpdate(play::PlayerInfoUpdate {
++            actions: Self::INFO_ACTIONS,
++            entries: vec![self.player_info(uuid, &name, mode, 0)],
++        })
++        .encode();
++        self.guests.update_all(|g| {
++            if g.placed && g.participates_online() {
++                g.sender.send(packet.clone());
++            }
++        });
++    }
++    /// Takes a removed fake player's entry out of everyone's list, as its announcement did.
++    pub fn unannounce_fake(&mut self, uuid: u128) {
++        let packet = C::PlayerInfoRemove(play::PlayerInfoRemove {
++            uuids: vec![uuid],
++        })
++        .encode();
++        self.guests.update_all(|g| {
++            if g.placed && g.participates_online() {
++                g.sender.send(packet.clone());
++            }
++        });
++    }
+     /// ServerPlayer.getTabListDisplayName: the nickname, if any, as mods format it.
+     fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
+         let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);

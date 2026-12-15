@@ -85,6 +85,7 @@ jobs:
           git apply --verbose "$GITHUB_WORKSPACE/quick-craft-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/blueprint-list-092.patch"
           git apply --verbose "$GITHUB_WORKSPACE/block-ghost-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/player-skin-092.patch"
           python3 "$GITHUB_WORKSPACE/scripts/structure_scan.py"
           python3 "$GITHUB_WORKSPACE/scripts/pick_peek.py"
           python3 "$GITHUB_WORKSPACE/scripts/map_gestures.py"
