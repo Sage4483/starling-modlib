@@ -12,33 +12,6 @@ index b2ab96abaf..9cd7c745c7 100644
                  .filter(|t| !matches!(t, commands::Target::Knot(_)))
          {
              // The point clicked, measured from the entity's position: a
-@@ -165,6 +168,26 @@ impl crate::game::ServerGame<'_> {
-             }
-             return Ok(None);
-         }
-+        // A workbench or stonecutter in hand opens itself on an air click: the menu
-+        // it shows has no block behind it, so it carries the hand's sentinel position
-+        // and lives while the item is held. A click on a block still places it.
-+        if matches!(self.server.guest_use, None | Some(GuestUse::Item(_)))
-+            && self.pick().is_none()
-+            && let Some(held) = self.common.held().map(|s| s.item.clone())
-+        {
-+            if &*held == "minecraft:crafting_table" {
-+                self.common.craft_size = 3;
-+                self.server.craft_table =
-+                    Some(sunrise_gameplay_common::game::stations_common::HAND_POS);
-+                return Ok(Some(Hand::Main));
-+            }
-+            if &*held == "minecraft:stonecutter" {
-+                use sunrise_gameplay_common::game::stations_common::Kind as StationKind;
-+                if self.open_station_from_hand(StationKind::Stonecutter) {
-+                    return Ok(Some(Hand::Main));
-+                }
-+            }
-+        }
-         // A carrot or warped fungus on a stick boosts the ridden pig or strider.
-         // A guest's use packets name one hand and touch no entity: the client
-         // sends one per hand and part of its click, and Interact for entities.
 diff --git a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs b/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
 index 27fac01810..cf87785d2e 100644
 --- a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
