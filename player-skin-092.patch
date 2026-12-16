@@ -16,10 +16,24 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..34e06144d5 100644
+index da9c2eff0c..90697dd5ca 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-@@ -91,6 +91,8 @@ impl crate::game::ServerGame<'_> {
+@@ -65,6 +65,13 @@ impl PlayerTurn {
+     }
+ }
+ 
++/// The uuid a fake player takes when the account's own is already in use: the top bit flipped
++/// and one added, so it can never equal the input. Deterministic, so the same name lands on the
++/// same uuid every time and its saved record stays findable.
++fn shifted_bot_uuid(uuid: u128) -> u128 {
++    (uuid ^ (1u128 << 127)).wrapping_add(1)
++}
++
+ impl crate::game::ServerGame<'_> {
+     /// Whether the acting player is in the level in place: a guest's own level is their hub
+     /// record's, also when a hook of another level borrows them into its turn. A raw throw,
+@@ -91,6 +98,8 @@ impl crate::game::ServerGame<'_> {
          host.poses.remove(&guest.conn);
          host.mob_players.retain(|_, conn| *conn != guest.conn);
          self.server.guest_combat.0.remove(&guest.conn);
@@ -28,7 +42,7 @@ index da9c2eff0c..34e06144d5 100644
      }
      pub(in crate::game) fn fake_action_actor(
          &self,
-@@ -157,6 +159,18 @@ impl crate::game::ServerGame<'_> {
+@@ -157,6 +166,18 @@ impl crate::game::ServerGame<'_> {
      }
      /// Create or retrieve a connectionless player for the level currently in place.
      pub fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef> {
@@ -47,24 +61,53 @@ index da9c2eff0c..34e06144d5 100644
          if !self.level_in_place(level)
              || !self.server.lan_guest_swaps.is_empty()
              || !sunrise_sim::offline_name::valid_name(name)
-@@ -173,6 +187,14 @@ impl crate::game::ServerGame<'_> {
-         {
+@@ -164,32 +185,56 @@ impl crate::game::ServerGame<'_> {
              return None;
          }
+         let epoch = self.common.native_lifecycle.epoch()?;
+-        if self
++        let owner = self
+             .common
+             .level
+             .player_uuid
+-            .map(sunrise_sim::lan::playerdata::ints_uuid)
+-            == Some(uuid)
+-        {
+-            return None;
+-        }
+-        let host = self.server.lan.as_ref()?;
+-        if host
+-            .hub
+-            .guests
++            .map(sunrise_sim::lan::playerdata::ints_uuid);
 +        let profile: Vec<sunrise_core::profile::AccountProperty> = properties
-+            .iter()
+             .iter()
+-            .any(|g| g.uuid == uuid && g.participates_online())
 +            .map(|p| sunrise_core::profile::AccountProperty {
 +                name: p.name.clone(),
 +                value: p.value.clone(),
 +                signature: p.signature.clone(),
 +            })
 +            .collect();
-         let host = self.server.lan.as_ref()?;
-         if host
-             .hub
-@@ -182,14 +204,24 @@ impl crate::game::ServerGame<'_> {
++        let host = self.server.lan.as_ref()?;
++        // The account uuid may already be in use — it can be this world's own owner, or a
++        // player who is connected right now — and one uuid cannot be two bodies. The fake
++        // does not need that uuid: a skin and cape travel in the profile's properties, which
++        // this carries either way. So the body takes a uuid with one bit flipped instead, the
++        // same one for the same account every time, which keeps its saved record findable.
++        let mut uuid = uuid;
++        if owner == Some(uuid)
++            || host
++                .hub
++                .guests
++                .iter()
++                .any(|g| g.uuid == uuid && g.participates_online())
          {
-             return None;
+-            return None;
++            uuid = shifted_bot_uuid(uuid);
++            while host.hub.guests.iter().any(|g| g.uuid == uuid) {
++                uuid = shifted_bot_uuid(uuid);
++            }
          }
 -        if let Some(g) = host
 +        if let Some(index) = host
@@ -91,7 +134,7 @@ index da9c2eff0c..34e06144d5 100644
                  uuid,
              ));
          }
-@@ -205,7 +237,11 @@ impl crate::game::ServerGame<'_> {
+@@ -205,7 +250,11 @@ impl crate::game::ServerGame<'_> {
          let conn = host.hub.lan.shared.next_id()?;
          let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
          guest.dimension = level.dimension_id().to_owned();
@@ -103,7 +146,7 @@ index da9c2eff0c..34e06144d5 100644
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
-@@ -845,6 +881,25 @@ impl crate::game::ServerGame<'_> {
+@@ -845,6 +894,25 @@ impl crate::game::ServerGame<'_> {
          let other = other.into_iter().filter_map(&mut represent).collect();
          outcome.map(|outcome| ScopedActionResult::new(outcome, held, other, unrepresentable))
      }
@@ -129,7 +172,7 @@ index da9c2eff0c..34e06144d5 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
-@@ -874,6 +929,80 @@ impl crate::game::ServerGame<'_> {
+@@ -874,6 +942,80 @@ impl crate::game::ServerGame<'_> {
          self.server.lan = Some(host);
          removed
      }
