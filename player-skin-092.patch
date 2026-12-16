@@ -16,7 +16,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..019abfb343 100644
+index da9c2eff0c..e339eb7d12 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -65,6 +65,13 @@ impl PlayerTurn {
@@ -42,20 +42,19 @@ index da9c2eff0c..019abfb343 100644
      }
      pub(in crate::game) fn fake_action_actor(
          &self,
-@@ -157,39 +166,96 @@ impl crate::game::ServerGame<'_> {
+@@ -157,39 +166,94 @@ impl crate::game::ServerGame<'_> {
      }
      /// Create or retrieve a connectionless player for the level currently in place.
      pub fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef> {
 -        if !self.level_in_place(level)
 -            || !self.server.lan_guest_swaps.is_empty()
+-            || !sunrise_sim::offline_name::valid_name(name)
+-        {
 +        self.fake_player_with_profile(level, uuid, name, &[])
 +    }
 +    /// [`Self::fake_player_with_profile`]'s refusal, as a code, for a host to say why a fake
 +    /// did not arrive.
 +    pub fn fake_player_refusal(&self, level: LevelRef, _uuid: u128, name: &str) -> u32 {
-+        if !self.server.lan_guest_swaps.is_empty() {
-+            return 2;
-+        }
 +        if !sunrise_sim::offline_name::valid_name(name) {
 +            return 3;
 +        }
@@ -77,9 +76,10 @@ index da9c2eff0c..019abfb343 100644
 +        name: &str,
 +        properties: &[mod_api::AccountProfileProperty],
 +    ) -> Option<PlayerRef> {
-+        if !self.server.lan_guest_swaps.is_empty()
-             || !sunrise_sim::offline_name::valid_name(name)
-         {
++        // Nothing here refuses a player swap: a command runs with the commanding guest swapped
++        // out, so this is not a sign of trouble — it is how every command looks. Adding a guest
++        // is safe in a swap anyway, which finds guests by connection, not by position.
++        if !sunrise_sim::offline_name::valid_name(name) {
              return None;
          }
 +        // A handle of a level that is not the one ticking here still names its dimension well
@@ -157,7 +157,7 @@ index da9c2eff0c..019abfb343 100644
                  uuid,
              ));
          }
-@@ -204,8 +270,12 @@ impl crate::game::ServerGame<'_> {
+@@ -204,8 +268,12 @@ impl crate::game::ServerGame<'_> {
          let host = self.server.lan.as_mut()?;
          let conn = host.hub.lan.shared.next_id()?;
          let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
@@ -171,7 +171,7 @@ index da9c2eff0c..019abfb343 100644
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
-@@ -845,6 +915,25 @@ impl crate::game::ServerGame<'_> {
+@@ -845,6 +913,25 @@ impl crate::game::ServerGame<'_> {
          let other = other.into_iter().filter_map(&mut represent).collect();
          outcome.map(|outcome| ScopedActionResult::new(outcome, held, other, unrepresentable))
      }
@@ -197,7 +197,7 @@ index da9c2eff0c..019abfb343 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
-@@ -874,6 +963,80 @@ impl crate::game::ServerGame<'_> {
+@@ -874,6 +961,80 @@ impl crate::game::ServerGame<'_> {
          self.server.lan = Some(host);
          removed
      }
