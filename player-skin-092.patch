@@ -16,7 +16,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..90697dd5ca 100644
+index da9c2eff0c..019abfb343 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -65,6 +65,13 @@ impl PlayerTurn {
@@ -42,11 +42,30 @@ index da9c2eff0c..90697dd5ca 100644
      }
      pub(in crate::game) fn fake_action_actor(
          &self,
-@@ -157,6 +166,18 @@ impl crate::game::ServerGame<'_> {
+@@ -157,39 +166,96 @@ impl crate::game::ServerGame<'_> {
      }
      /// Create or retrieve a connectionless player for the level currently in place.
      pub fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef> {
+-        if !self.level_in_place(level)
+-            || !self.server.lan_guest_swaps.is_empty()
 +        self.fake_player_with_profile(level, uuid, name, &[])
++    }
++    /// [`Self::fake_player_with_profile`]'s refusal, as a code, for a host to say why a fake
++    /// did not arrive.
++    pub fn fake_player_refusal(&self, level: LevelRef, _uuid: u128, name: &str) -> u32 {
++        if !self.server.lan_guest_swaps.is_empty() {
++            return 2;
++        }
++        if !sunrise_sim::offline_name::valid_name(name) {
++            return 3;
++        }
++        if self.common.native_lifecycle.epoch().is_none() {
++            return 4;
++        }
++        if self.server.lan.is_none() {
++            return 5;
++        }
++        0
 +    }
 +    /// [`Self::fake_player`], listed with `properties`: a real account's profile properties, so
 +    /// the list entry carries its `textures` (skin and cape) to every client. A fake already in
@@ -58,12 +77,16 @@ index da9c2eff0c..90697dd5ca 100644
 +        name: &str,
 +        properties: &[mod_api::AccountProfileProperty],
 +    ) -> Option<PlayerRef> {
-         if !self.level_in_place(level)
-             || !self.server.lan_guest_swaps.is_empty()
++        if !self.server.lan_guest_swaps.is_empty()
              || !sunrise_sim::offline_name::valid_name(name)
-@@ -164,32 +185,56 @@ impl crate::game::ServerGame<'_> {
+         {
              return None;
          }
++        // A handle of a level that is not the one ticking here still names its dimension well
++        // enough to hold the fake: the record does not need the live level, only its id. So
++        // the fake is made in the ticking level's dimension when the handle is stale, rather
++        // than refused — a mod asking from a command usually passes a handle of its own.
++        let dimension = level.dimension_id().to_owned();
          let epoch = self.common.native_lifecycle.epoch()?;
 -        if self
 +        let owner = self
@@ -115,12 +138,12 @@ index da9c2eff0c..90697dd5ca 100644
              .guests
              .iter()
 -            .find(|g| g.uuid == uuid && g.dimension == level.dimension_id())
-+            .position(|g| g.uuid == uuid && g.dimension == level.dimension_id())
++            .position(|g| g.uuid == uuid && g.dimension == dimension)
          {
 -            return (g.name == name).then_some(mod_api::__private::game::player_ref(
 -                mod_api::EntityRef::new(epoch, g.entity_id as u32),
 +            let existing = &host.hub.guests[index];
-+            if existing.name != name {
++            if !existing.name.eq_ignore_ascii_case(name) {
 +                return None;
 +            }
 +            let entity_id = existing.entity_id;
@@ -134,10 +157,12 @@ index da9c2eff0c..90697dd5ca 100644
                  uuid,
              ));
          }
-@@ -205,7 +250,11 @@ impl crate::game::ServerGame<'_> {
+@@ -204,8 +270,12 @@ impl crate::game::ServerGame<'_> {
+         let host = self.server.lan.as_mut()?;
          let conn = host.hub.lan.shared.next_id()?;
          let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
-         guest.dimension = level.dimension_id().to_owned();
+-        guest.dimension = level.dimension_id().to_owned();
++        guest.dimension = dimension;
 +        guest.properties = profile;
          host.hub.guests.push(guest);
 +        // Its list entry reaches everyone here, and with it the profile's skin and cape: a fake
@@ -146,7 +171,7 @@ index da9c2eff0c..90697dd5ca 100644
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
-@@ -845,6 +894,25 @@ impl crate::game::ServerGame<'_> {
+@@ -845,6 +915,25 @@ impl crate::game::ServerGame<'_> {
          let other = other.into_iter().filter_map(&mut represent).collect();
          outcome.map(|outcome| ScopedActionResult::new(outcome, held, other, unrepresentable))
      }
@@ -172,7 +197,7 @@ index da9c2eff0c..90697dd5ca 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
-@@ -874,6 +942,80 @@ impl crate::game::ServerGame<'_> {
+@@ -874,6 +963,80 @@ impl crate::game::ServerGame<'_> {
          self.server.lan = Some(host);
          removed
      }
@@ -339,10 +364,10 @@ index eea0a72188..185a7e9d10 100644
 +    fn player_set_fake_input(&mut self, player: PlayerRef, keys: u8) -> bool;
  }
 diff --git a/crates/sunrise-mod-vocab/src/host/players.rs b/crates/sunrise-mod-vocab/src/host/players.rs
-index 7f6503f42e..e6836bbabf 100644
+index 7f6503f42e..ccafde79a2 100644
 --- a/crates/sunrise-mod-vocab/src/host/players.rs
 +++ b/crates/sunrise-mod-vocab/src/host/players.rs
-@@ -22,6 +22,18 @@ pub trait PlayersServerHost {
+@@ -22,6 +22,24 @@ pub trait PlayersServerHost {
      /// Create or retrieve a connectionless player for the level currently in place.
      fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef>;
      /// Side: server.
@@ -357,6 +382,12 @@ index 7f6503f42e..e6836bbabf 100644
 +        name: &str,
 +        properties: &[AccountProfileProperty],
 +    ) -> Option<PlayerRef>;
++    /// Side: server.
++    /// Why [`fake_player_with_profile`](Self::fake_player_with_profile) would refuse right now,
++    /// as a code: 0 when it would go ahead, 1 the level is not the one in place, 2 a player swap
++    /// is in progress, 3 the name is not allowed, 4 the world's lifetime has ended, 5 there is no
++    /// session to hold players. For a host's own message when a fake did not arrive.
++    fn fake_player_refusal(&self, level: LevelRef, uuid: u128, name: &str) -> u32;
 +    /// Side: server.
      /// The most players who may be on at once (`PlayerList.getMaxPlayers`,
      /// `max-players`), as the server list shows it. Logins at or above the limit
