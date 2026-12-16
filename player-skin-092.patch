@@ -16,7 +16,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..00e324261c 100644
+index da9c2eff0c..f559b5a3c9 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -91,6 +91,8 @@ impl crate::game::ServerGame<'_> {
@@ -129,6 +129,84 @@ index da9c2eff0c..00e324261c 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
+@@ -874,6 +929,77 @@ impl crate::game::ServerGame<'_> {
+         self.server.lan = Some(host);
+         removed
+     }
++    /// Fake players never log in, so no logout or autosave path would ever write their items:
++    /// this puts the whole inventory (carried slots, armour, offhand, equipment) into the
++    /// world's `starling_bots` saved data under the uuid, where
++    /// [`Self::player_load_bot_inventory`] reads it back. A name resolved against the profile
++    /// service can carry a real account's uuid, which is why this is not `playerdata/<uuid>.dat`.
++    pub fn player_save_bot_inventory(&mut self, player: PlayerRef) -> bool {
++        if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
++            return false;
++        }
++        let uuid = player.fields().uuid;
++        let tag = {
++            let Some(lan) = self.server.lan.as_ref() else {
++                return false;
++            };
++            let Some(guest) = lan
++                .hub
++                .guests
++                .iter()
++                .find(|g| g.is_fake() && g.uuid == uuid)
++            else {
++                return false;
++            };
++            sunrise_sim::lan::playerdata::player_tag(guest, self.items())
++        };
++        let inventory = tag
++            .get("Inventory")
++            .cloned()
++            .unwrap_or(sunrise_core::nbt::Tag::List(Vec::new()));
++        let key = format!("{uuid:032x}");
++        let mut data = self.server.save.0.load_bot_inventories();
++        if !matches!(data, sunrise_core::nbt::Tag::Compound(_)) {
++            data = sunrise_core::nbt::Tag::Compound(Default::default());
++        }
++        if let sunrise_core::nbt::Tag::Compound(map) = &mut data {
++            map.insert(key.as_str().into(), inventory);
++        }
++        self.server.save.0.save_bot_inventories(data)
++    }
++    /// Restore the items of a fake player's saved record onto the body it already has, leaving
++    /// position, health, food and experience untouched (a fake that was just spawned keeps the
++    /// place the server put it in).
++    pub fn player_load_bot_inventory(&mut self, player: PlayerRef) -> bool {
++        if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
++            return false;
++        }
++        let uuid = player.fields().uuid;
++        let key = format!("{uuid:032x}");
++        let Some(inventory) = self.server.save.0.load_bot_inventories().get(key.as_str()).cloned() else {
++            return false;
++        };
++        let mut record = sunrise_core::nbt::Tag::Compound(Default::default());
++        if let sunrise_core::nbt::Tag::Compound(map) = &mut record {
++            map.insert("Inventory".into(), inventory);
++        }
++        let (items, components) = sunrise_sim::save::Level::inventory_records(&record);
++        let Some(lan) = self.server.lan.as_mut() else {
++            return false;
++        };
++        let Some(index) = lan
++            .hub
++            .guests
++            .iter()
++            .position(|g| g.is_fake() && g.uuid == uuid)
++        else {
++            return false;
++        };
++        lan.hub.guests.update(index, |guest| {
++            sunrise_sim::lan::playerdata::apply_inventory_records(guest, &items, &components);
++        });
++        true
++    }
+     /// `ServerPlayer.getRespawnConfig`: the player's respawn point as the
+     /// game keeps it (the guest's record, or the acting player's in place),
+     /// `Some(None)` when they have none. None for a stale or unavailable
 diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs
 index 767f70eb35..e2f5e58394 100644
 --- a/crates/sunrise-gameplay/src/game/network/lan_actions/guest_body_server.rs
@@ -179,10 +257,28 @@ index 767f70eb35..e2f5e58394 100644
              // Player.aiStep's entity contacts run with the player's body,
              // even when the level and its mobs are frozen. Flush their damage
 diff --git a/crates/sunrise-mod-vocab/src/host/player_fakes.rs b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
-index eea0a72188..3980b0f15d 100644
+index eea0a72188..803ff06059 100644
 --- a/crates/sunrise-mod-vocab/src/host/player_fakes.rs
 +++ b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
-@@ -44,4 +44,11 @@ pub trait PlayerFakesBackendMut {
+@@ -15,6 +15,17 @@ pub trait PlayerFakesBackend {
+ #[doc(hidden)]
+ #[sunrise_mod_api_macros::host_area]
+ pub trait PlayerFakesBackendMut {
++    /// Side: server.
++    /// The fake player's whole inventory (carried slots, armour, offhand, equipment) written
++    /// into this world's `starling_bots` saved data under the uuid. A fake player never logs
++    /// in, so nothing else would ever persist its items. False when the handle is stale, the
++    /// player is not a fake, or the write failed.
++    fn player_save_bot_inventory(&mut self, player: PlayerRef) -> bool;
++    /// Side: server.
++    /// The items of that saved record put back on the fake player's live body, leaving
++    /// position, health, food and experience alone. False when there is no record or the
++    /// handle is stale.
++    fn player_load_bot_inventory(&mut self, player: PlayerRef) -> bool;
+     /// Side: server.
+     /// A fake player acts as a player does, through the game's own path for the action
+     /// (`ServerGamePacketListenerImpl.handleUseItemOn` / `handleUseItem` / `handleInteract`'s
+@@ -44,4 +55,11 @@ pub trait PlayerFakesBackendMut {
      /// Side: server.
      /// Remove a fake without treating it as a disconnect or saving it.
      fn player_remove_fake(&mut self, player: PlayerRef) -> bool;
@@ -278,6 +374,42 @@ index 5ab8c411ac..05990a7bae 100644
      /// ServerPlayer.getTabListDisplayName: the nickname, if any, as mods format it.
      fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
          let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);
+diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/lan/playerdata.rs
+index 4961ac9c9b..33660d31cf 100644
+--- a/crates/sunrise-sim/src/lan/playerdata.rs
++++ b/crates/sunrise-sim/src/lan/playerdata.rs
+@@ -420,12 +420,29 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
+     if level.ender_items.len() == 27 {
+         guest.ender_items = level.ender_items.clone();
+     }
+-    for (slot, item, count, damage) in &level.inventory {
++    apply_inventory(guest, level);
++}
++
++/// The `Inventory` half of a loaded player record: the 36 carried slots, the four armour slots,
++/// the offhand and the equipment slots, leaving position, health, food and experience alone. A
++/// fake player restores only this much, since its own body is still where the server put it.
++pub fn apply_inventory(guest: &mut Guest, level: &Level) {
++    apply_inventory_records(guest, &level.inventory, &level.inventory_components);
++}
++
++/// The same restore from records parsed directly out of a saved `Inventory` list
++/// ([`crate::save::level::inventory_records`]), for a caller holding the tag and no `Level`.
++pub fn apply_inventory_records(
++    guest: &mut Guest,
++    inventory: &[(u8, String, u32, u32)],
++    components: &std::collections::HashMap<u8, Box<crate::item_data::StackData>>,
++) {
++    for (slot, item, count, damage) in inventory {
+         let mut stack = ItemStack {
+             item: Arc::from(item.as_str()),
+             count: *count,
+             damage: *damage,
+-            extra: level.inventory_components.get(slot).cloned(),
++            extra: components.get(slot).cloned(),
+         };
+         if stack.count == 0 {
+             stack.count = 1;
 diff --git a/crates/sunrise-sim/src/motion/integrate.rs b/crates/sunrise-sim/src/motion/integrate.rs
 index 5343e9890e..d326a02b22 100644
 --- a/crates/sunrise-sim/src/motion/integrate.rs
@@ -299,3 +431,117 @@ index 5343e9890e..d326a02b22 100644
      /// `LivingEntity.checkAutoSpinAttack`: the first living entity in the
      /// box swept this tick takes the hit and ends the spin, bouncing the
      /// player back at a fifth of its speed; a wall ends it too.
+diff --git a/crates/sunrise-sim/src/save/dir.rs b/crates/sunrise-sim/src/save/dir.rs
+index 01fcc5c24d..236bb39b71 100644
+--- a/crates/sunrise-sim/src/save/dir.rs
++++ b/crates/sunrise-sim/src/save/dir.rs
+@@ -345,6 +345,20 @@ impl SaveDir {
+             })
+             .collect()
+     }
++    /// The fake-player inventory store (`data/minecraft/starling_bots.dat`): one compound per
++    /// fake player, keyed by its 32 hex-digit uuid, holding the vanilla `Inventory` list that
++    /// [`crate::lan::playerdata::apply_inventory`] reads back. Fake players never log in, so no
++    /// `playerdata/<uuid>.dat` of their own is written: a name resolved against the profile
++    /// service may carry a real account's uuid, and writing there would overwrite that player's
++    /// save.
++    pub fn load_bot_inventories(&self) -> Tag {
++        read_saved_data(&self.root, "starling_bots")
++            .unwrap_or_else(|| Tag::Compound(Default::default()))
++    }
++    /// Replace the fake-player inventory store.
++    pub fn save_bot_inventories(&self, data: Tag) -> bool {
++        write_saved_data(&self.root, "starling_bots", data).is_ok()
++    }
+     /// `TicketStorage.packTickets`: the forced chunks and the `PORTAL` tickets
+     /// the level holds now, in place of the ones saved before.
+     pub fn save_chunk_tickets(
+diff --git a/crates/sunrise-sim/src/save/level.rs b/crates/sunrise-sim/src/save/level.rs
+index da99f049cb..c15b1b2785 100644
+--- a/crates/sunrise-sim/src/save/level.rs
++++ b/crates/sunrise-sim/src/save/level.rs
+@@ -546,34 +546,7 @@ impl Level {
+         if let Some(respawn) = respawn::read(p) {
+             self.respawn_elsewhere = Some(respawn);
+         }
+-        let mut inventory = Vec::new();
+-        let mut inventory_components = HashMap::new();
+-        if let Some(Tag::List(items)) = p.get("Inventory") {
+-            for it in items {
+-                let slot = number(it.get("Slot")).unwrap_or(0) as i8 as u8;
+-                if let Some(stack) = item_from_nbt(it) {
+-                    let slot = if slot as i8 == -106 { 150 } else { slot };
+-                    if let Some(extra) = &stack.extra {
+-                        inventory_components.insert(slot, extra.clone());
+-                    }
+-                    // Legacy armor slots 100..103 and offhand -106 (150).
+-                    let slot = if slot as i8 == -106 { 150 } else { slot };
+-                    inventory.push((slot, stack.item.to_string(), stack.count, stack.damage));
+-                }
+-            }
+-        }
+-        if let Some(eq) = p.get("equipment") {
+-            let eq = sunrise_items::equipment::Equipment::read(eq);
+-            for (ordinal, slot) in PLAYER_EQUIPMENT_SLOTS {
+-                if let Some(stack) = eq.get(ordinal) {
+-                    inventory.retain(|(s, ..)| *s != slot);
+-                    if let Some(extra) = &stack.extra {
+-                        inventory_components.insert(slot, extra.clone());
+-                    }
+-                    inventory.push((slot, stack.item.to_string(), stack.count, stack.damage));
+-                }
+-            }
+-        }
++        let (inventory, inventory_components) = Self::inventory_records(p);
+         self.inventory = inventory;
+         self.ender_items = decode_items(p.get("EnderItems"), 27);
+         self.recipe_book = crate::recipe_book::Settings::read(p.get("recipeBook"));
+@@ -592,7 +565,47 @@ impl Level {
+             .get("RootVehicle")
+             .and_then(|r| uuid_from_tag(r.get("Attach")));
+     }
+-    /// The player compound: loaded data with current state written over it.
++    /// The `Inventory` list and `equipment` compound of a player record, in the slot form the sim
++/// keeps: slot 0..36 carried, 100..103 armour (feet..head), 150 offhand, the rest equipment.
++/// `Level::read_player` reads the whole record; a caller that only wants the items (a fake
++/// player restoring its own inventory over a body the server already placed) uses this alone.
++pub fn inventory_records(
++    p: &Tag,
++) -> (
++    Vec<(u8, String, u32, u32)>,
++    HashMap<u8, Box<crate::item_data::StackData>>,
++) {
++    let mut inventory = Vec::new();
++    let mut inventory_components = HashMap::new();
++    if let Some(Tag::List(items)) = p.get("Inventory") {
++        for it in items {
++            let slot = number(it.get("Slot")).unwrap_or(0) as i8 as u8;
++            if let Some(stack) = item_from_nbt(it) {
++                // Legacy armor slots 100..103 and offhand -106 (150).
++                let slot = if slot as i8 == -106 { 150 } else { slot };
++                if let Some(extra) = &stack.extra {
++                    inventory_components.insert(slot, extra.clone());
++                }
++                inventory.push((slot, stack.item.to_string(), stack.count, stack.damage));
++            }
++        }
++    }
++    if let Some(eq) = p.get("equipment") {
++        let eq = sunrise_items::equipment::Equipment::read(eq);
++        for (ordinal, slot) in PLAYER_EQUIPMENT_SLOTS {
++            if let Some(stack) = eq.get(ordinal) {
++                inventory.retain(|(s, ..)| *s != slot);
++                if let Some(extra) = &stack.extra {
++                    inventory_components.insert(slot, extra.clone());
++                }
++                inventory.push((slot, stack.item.to_string(), stack.count, stack.damage));
++            }
++        }
++    }
++    (inventory, inventory_components)
++}
++
++/// The player compound: loaded data with current state written over it.
+     /// `LivingEntity.addAdditionalSaveData` / `ServerPlayer.addAdditionalSaveData`:
+     /// the live fall fields and the player's empty brain are saved too.
+     pub fn player_tag(&self, items: &crate::items::Items) -> Tag {
