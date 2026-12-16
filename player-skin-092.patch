@@ -16,7 +16,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..f5c8633cfd 100644
+index da9c2eff0c..d8a90b841b 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -65,6 +65,13 @@ impl PlayerTurn {
@@ -157,7 +157,19 @@ index da9c2eff0c..f5c8633cfd 100644
                  uuid,
              ));
          }
-@@ -204,8 +268,12 @@ impl crate::game::ServerGame<'_> {
+@@ -201,11 +265,34 @@ impl crate::game::ServerGame<'_> {
+             self.common.motion,
+             sunrise_core::geometry::Vec3::new(0.0, 0.0, 0.0),
+         );
++        // The residency table is what every entity handle is resolved through: without a row
++        // here a fake's id is simply not an entity, and every mod read and write on it — its
++        // rotation, its actions, a right click on its body — finds nothing. A guest's row is a
++        // player-family row whose source is its connection, as a joining player's is.
++        let journal = self.common.resident_entities.table.borrow().producer();
++        let owner = sunrise_sim::join_seq::residency::Owner {
++            dimension: self.common.dim.key(),
++            kind: sunrise_sim::join_seq::residency::Kind::Player,
++        };
          let host = self.server.lan.as_mut()?;
          let conn = host.hub.lan.shared.next_id()?;
          let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
@@ -165,13 +177,23 @@ index da9c2eff0c..f5c8633cfd 100644
 +        guest.dimension = dimension;
 +        guest.properties = profile;
          host.hub.guests.push(guest);
++        let index = host.hub.guests.len() - 1;
++        host.hub.guests.update(index, |g| {
++            g.residency.bind(
++                &journal,
++                owner,
++                id,
++                sunrise_sim::join_seq::residency::Source::Guest(conn),
++                None,
++            );
++        });
 +        // Its list entry reaches everyone here, and with it the profile's skin and cape, and its
 +        // body enters the level's tracking: a fake never logs in, so nothing else would do either.
 +        host.hub.place_fake(uuid);
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
-@@ -845,6 +913,25 @@ impl crate::game::ServerGame<'_> {
+@@ -845,6 +932,25 @@ impl crate::game::ServerGame<'_> {
          let other = other.into_iter().filter_map(&mut represent).collect();
          outcome.map(|outcome| ScopedActionResult::new(outcome, held, other, unrepresentable))
      }
@@ -197,7 +219,7 @@ index da9c2eff0c..f5c8633cfd 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
-@@ -874,6 +961,80 @@ impl crate::game::ServerGame<'_> {
+@@ -874,6 +980,80 @@ impl crate::game::ServerGame<'_> {
          self.server.lan = Some(host);
          removed
      }
