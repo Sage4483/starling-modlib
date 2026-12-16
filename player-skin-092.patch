@@ -1,3 +1,20 @@
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_mounts.rs b/crates/sunrise-gameplay/src/game/modding/native_mounts.rs
+index 1402716ba5..80da7be2aa 100644
+--- a/crates/sunrise-gameplay/src/game/modding/native_mounts.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_mounts.rs
+@@ -206,10 +206,8 @@ impl crate::game::ServerGame<'_> {
+ 
+     /// The acting player is about to board `vehicle`: false when a mod canceled it.
+     pub fn native_may_board(&mut self, vehicle: u32) -> bool {
+-        // A fake player boards nothing: every boarding path asks here first.
+-        if self.fake_blocks(mod_api::FakeEffect::Ride) {
+-            return false;
+-        }
++        // A fake player boards like any other player: a ride opens no menu or screen, so nothing
++        // is left hanging for the turn that ends (Carpet's fake players ride boats and horses).
+         self.native_mount_allowed(None, vehicle, true)
+     }
+ 
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 index da9c2eff0c..00e324261c 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
