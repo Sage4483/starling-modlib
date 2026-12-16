@@ -446,19 +446,25 @@ index 5343e9890e..d326a02b22 100644
      /// box swept this tick takes the hit and ends the spin, bouncing the
      /// player back at a fifth of its speed; a wall ends it too.
 diff --git a/crates/sunrise-sim/src/save/dir.rs b/crates/sunrise-sim/src/save/dir.rs
-index 01fcc5c24d..236bb39b71 100644
+index 01fcc5c24d..4bfdb6f25d 100644
 --- a/crates/sunrise-sim/src/save/dir.rs
 +++ b/crates/sunrise-sim/src/save/dir.rs
-@@ -345,6 +345,20 @@ impl SaveDir {
+@@ -345,6 +345,26 @@ impl SaveDir {
              })
              .collect()
      }
-+    /// The fake-player inventory store (`data/minecraft/starling_bots.dat`): one compound per
-+    /// fake player, keyed by its 32 hex-digit uuid, holding the vanilla `Inventory` list that
-+    /// [`crate::lan::playerdata::apply_inventory`] reads back. Fake players never log in, so no
++    /// The fake-player store (`data/minecraft/starling_bots.dat`): one compound per fake
++    /// player, keyed by its 32 hex-digit uuid, holding the player record that
++    /// [`crate::lan::playerdata::apply_loaded`] reads back. Fake players never log in, so no
 +    /// `playerdata/<uuid>.dat` of their own is written: a name resolved against the profile
 +    /// service may carry a real account's uuid, and writing there would overwrite that player's
 +    /// save.
++    ///
++    /// The file lives inside one world's own folder — the same place vanilla keeps
++    /// `chunk_tickets.dat` and the game rules — because `self.root` is that world's folder
++    /// (`saves/<folder>`), read fresh from disk every time a world is opened. Two worlds
++    /// therefore never share fake players, even when both hold a fake named alike on the same
++    /// account uuid.
 +    pub fn load_bot_inventories(&self) -> Tag {
 +        read_saved_data(&self.root, "starling_bots")
 +            .unwrap_or_else(|| Tag::Compound(Default::default()))
