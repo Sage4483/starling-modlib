@@ -1,3 +1,97 @@
+diff --git a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
+index b2ab96abaf..9cd7c745c7 100644
+--- a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
++++ b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
+@@ -48,6 +48,9 @@ impl crate::game::ServerGame<'_> {
+         if let Some(id) = named
+             && let Some(entity) = self
+                 .level_entity(id)
++                // `getEntity` leaves players aside, and a fake is a player family body: a right
++                // click on one is still a right click on a body of this level.
++                .or_else(|| self.fake_level_entity(id))
+                 .filter(|t| !matches!(t, commands::Target::Knot(_)))
+         {
+             // The point clicked, measured from the entity's position: a
+@@ -165,6 +168,26 @@ impl crate::game::ServerGame<'_> {
+             }
+             return Ok(None);
+         }
++        // A workbench or stonecutter in hand opens itself on an air click: the menu
++        // it shows has no block behind it, so it carries the hand's sentinel position
++        // and lives while the item is held. A click on a block still places it.
++        if matches!(self.server.guest_use, None | Some(GuestUse::Item(_)))
++            && self.pick().is_none()
++            && let Some(held) = self.common.held().map(|s| s.item.clone())
++        {
++            if &*held == "minecraft:crafting_table" {
++                self.common.craft_size = 3;
++                self.server.craft_table =
++                    Some(sunrise_gameplay_common::game::stations_common::HAND_POS);
++                return Ok(Some(Hand::Main));
++            }
++            if &*held == "minecraft:stonecutter" {
++                use sunrise_gameplay_common::game::stations_common::Kind as StationKind;
++                if self.open_station_from_hand(StationKind::Stonecutter) {
++                    return Ok(Some(Hand::Main));
++                }
++            }
++        }
+         // A carrot or warped fungus on a stick boosts the ridden pig or strider.
+         // A guest's use packets name one hand and touch no entity: the client
+         // sends one per hand and part of its click, and Interact for entities.
+diff --git a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs b/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
+index 27fac01810..cf87785d2e 100644
+--- a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
+@@ -1703,7 +1703,11 @@ impl<'a> crate::game::ServerGame<'a> {
+             h.hub
+                 .guests
+                 .iter()
+-                .filter(move |g| g.placed_in(dimension) && self.server.lan_acting != Some(g.conn))
++                .filter(move |g| {
++                    (g.placed_in(dimension)
++                        || (g.is_fake() && g.placed && g.dimension == dimension))
++                        && self.server.lan_acting != Some(g.conn)
++                })
+         })
+     }
+     /// `Level.hasNearbyAlivePlayer` before a level is built for the spawn
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_entity_moves.rs b/crates/sunrise-gameplay/src/game/modding/native_entity_moves.rs
+index 43c90ccada..1ee455183c 100644
+--- a/crates/sunrise-gameplay/src/game/modding/native_entity_moves.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_entity_moves.rs
+@@ -391,6 +391,31 @@ impl crate::game::ServerGame<'_> {
+         }
+         let pitch = entity_pitch(pitch);
+         match t {
++            // A fake has no turn of its own to lend its body to, and asking for one is what
++            // made every `look` a silent no-op. Writing its row is the whole of
++            // `setYRot`/`setXRot` for it. `last_reported` keeps the old rotation on purpose:
++            // the tracker then sees the difference and sends the new one out.
++            Target::Guest(conn)
++                if self
++                    .server
++                    .lan
++                    .as_ref()
++                    .and_then(|h| h.hub.guest(conn))
++                    .is_some_and(|g| g.is_fake()) =>
++            {
++                let Some(host) = self.server.lan.as_mut() else {
++                    return false;
++                };
++                let Some(i) = host.hub.guests.iter().position(|g| g.conn == conn) else {
++                    return false;
++                };
++                host.hub.guests.update(i, |g| {
++                    g.yaw = yaw;
++                    g.head_yaw = yaw;
++                    g.pitch = pitch;
++                });
++                true
++            }
+             Target::Player | Target::Guest(_) => {
+                 self.for_player(t, |g| {
+                     if g.player.is_none() {
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_mounts.rs b/crates/sunrise-gameplay/src/game/modding/native_mounts.rs
 index 1402716ba5..80da7be2aa 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_mounts.rs
@@ -16,7 +110,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..d8a90b841b 100644
+index da9c2eff0c..e80c003863 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -65,6 +65,13 @@ impl PlayerTurn {
@@ -42,7 +136,19 @@ index da9c2eff0c..d8a90b841b 100644
      }
      pub(in crate::game) fn fake_action_actor(
          &self,
-@@ -157,39 +166,94 @@ impl crate::game::ServerGame<'_> {
+@@ -120,7 +129,10 @@ impl crate::game::ServerGame<'_> {
+                 });
+             }
+         };
+-        if !self.server.lan_guest_swaps.is_empty()
++        // A command runs inside the commanding guest's own swap, so asking "is anyone being
++        // swapped" refuses every action a mod starts from a command. Only this fake's own
++        // swap is a conflict — that is what `fake_action.acting` already guards.
++        if self.server.lan_guest_swaps.contains(&conn)
+             || !(self.common.transactions.is_empty() || self.in_level_tick_boundary_alone())
+             || self.server.fake_action.0.acting()
+         {
+@@ -157,39 +169,94 @@ impl crate::game::ServerGame<'_> {
      }
      /// Create or retrieve a connectionless player for the level currently in place.
      pub fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef> {
@@ -157,7 +263,7 @@ index da9c2eff0c..d8a90b841b 100644
                  uuid,
              ));
          }
-@@ -201,11 +265,34 @@ impl crate::game::ServerGame<'_> {
+@@ -201,11 +268,34 @@ impl crate::game::ServerGame<'_> {
              self.common.motion,
              sunrise_core::geometry::Vec3::new(0.0, 0.0, 0.0),
          );
@@ -193,7 +299,7 @@ index da9c2eff0c..d8a90b841b 100644
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
-@@ -845,6 +932,25 @@ impl crate::game::ServerGame<'_> {
+@@ -845,6 +935,25 @@ impl crate::game::ServerGame<'_> {
          let other = other.into_iter().filter_map(&mut represent).collect();
          outcome.map(|outcome| ScopedActionResult::new(outcome, held, other, unrepresentable))
      }
@@ -219,7 +325,7 @@ index da9c2eff0c..d8a90b841b 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
-@@ -874,6 +980,80 @@ impl crate::game::ServerGame<'_> {
+@@ -874,6 +983,80 @@ impl crate::game::ServerGame<'_> {
          self.server.lan = Some(host);
          removed
      }
@@ -349,6 +455,91 @@ index 767f70eb35..e2f5e58394 100644
              game.finish_guest_damage();
              // Player.aiStep's entity contacts run with the player's body,
              // even when the level and its mobs are frozen. Flush their damage
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_mobs.rs b/crates/sunrise-gameplay/src/game/network/lan_mobs.rs
+index ea9ae80f22..4fd89b8fa8 100644
+--- a/crates/sunrise-gameplay/src/game/network/lan_mobs.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_mobs.rs
+@@ -439,8 +439,13 @@ impl ServerGame<'_> {
+         };
+         host.hub
+             .guests
+-            .simulation_iter()
+-            .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
++            .iter()
++            .filter(|g| {
++                (host.hub.here(g) || host.hub.fake_here(g))
++                    && g.loaded
++                    && !g.dead
++                    && !g.spectator()
++            })
+             .map(|g| {
+                 let b = g.bounds();
+                 let (lo, hi) = (b.min_position(), b.max_position());
+@@ -471,7 +476,12 @@ impl ServerGame<'_> {
+         host.hub
+             .guests
+             .iter()
+-            .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
++            .filter(|g| {
++                (host.hub.here(g) || host.hub.fake_here(g))
++                    && g.loaded
++                    && !g.dead
++                    && !g.spectator()
++            })
+             .map(|g| (g.position, g.on_ground))
+             .collect()
+     }
+diff --git a/crates/sunrise-gameplay/src/game/world/levels.rs b/crates/sunrise-gameplay/src/game/world/levels.rs
+index 9566a1d8c4..6ae00f75b8 100644
+--- a/crates/sunrise-gameplay/src/game/world/levels.rs
++++ b/crates/sunrise-gameplay/src/game/world/levels.rs
+@@ -631,10 +631,45 @@ impl crate::game::ServerGame<'_> {
+             EntityLookup::Found {
+                 value: (_, false), ..
+             }
+-            | EntityLookup::Missing => EntityLookup::Missing,
++            | EntityLookup::Missing => {
++                // A mod-made fake may have no row to find: it never joins, so it has no join
++                // sequence of its own to be admitted through. It is a body of this level all
++                // the same — every rotation read and write, every action, and a right click on
++                // it go through here. So an id that names a placed fake answers as its guest.
++                match self.fake_body_by_entity_id(id) {
++                    Some(target) => target,
++                    None => EntityLookup::Missing,
++                }
++            }
+             EntityLookup::Taken => EntityLookup::Taken,
+         }
+     }
++
++    /// A placed fake whose body carries `id`, as the guest target it answers as, for the
++    /// readers that ask for the level's entities with players aside: a right click on a
++    /// body of this level is one of them.
++    pub(in crate::game) fn fake_level_entity(&self, id: i32) -> Option<Target> {
++        let host = self.server.lan.as_ref()?;
++        let guest = host.hub.guests.iter().find(|g| {
++            g.is_fake() && g.placed && g.entity_id == id && g.dimension == host.hub.config.dimension
++        })?;
++        Some(Target::Guest(guest.conn))
++    }
++
++    /// A placed fake whose body carries `id`, as the guest target it answers as.
++    fn fake_body_by_entity_id(&self, id: u32) -> Option<EntityLookup<Target>> {
++        let host = self.server.lan.as_ref()?;
++        let guest = host
++            .hub
++            .guests
++            .iter()
++            .find(|g| g.is_fake() && g.placed && g.entity_id as u32 == id)?;
++        let location = guest.residency.location()?;
++        Some(EntityLookup::Found {
++            location,
++            value: Target::Guest(guest.conn),
++        })
++    }
+ }
+ 
+ /// Which passes of the server tick the level in place runs: the first
 diff --git a/crates/sunrise-mod-vocab/src/host/player_fakes.rs b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
 index eea0a72188..185a7e9d10 100644
 --- a/crates/sunrise-mod-vocab/src/host/player_fakes.rs
@@ -415,10 +606,23 @@ index 7f6503f42e..ccafde79a2 100644
      /// `max-players`), as the server list shows it. Logins at or above the limit
      /// are refused unless they bypass it. None where no server is open to players
 diff --git a/crates/sunrise-sim/src/lan/hub.rs b/crates/sunrise-sim/src/lan/hub.rs
-index 5ab8c411ac..14a5501d7f 100644
+index 5ab8c411ac..b3afd1de55 100644
 --- a/crates/sunrise-sim/src/lan/hub.rs
 +++ b/crates/sunrise-sim/src/lan/hub.rs
-@@ -1584,10 +1584,13 @@ impl Hub {
+@@ -1313,6 +1313,12 @@ impl Hub {
+     pub fn here(&self, g: &Guest) -> bool {
+         g.placed_in(&self.config.dimension)
+     }
++    /// A fake body standing in this level. `here` asks for an online participant, which a
++    /// fake never is; the world still has it — under a plate, in a spawn scan, in
++    /// `@e[type=player]` — so those readers ask this instead.
++    pub fn fake_here(&self, g: &Guest) -> bool {
++        g.is_fake() && g.placed && g.dimension == self.config.dimension
++    }
+     /// Senders of the clients that see this attachment holder and negotiated sync.
+     /// Entity deltas follow the same tracker as pairing, including held viewers.
+     /// Own-player, level, chunk and block-entity routing otherwise stays unchanged.
+@@ -1584,10 +1590,13 @@ impl Hub {
      }
  
      fn player_info(&self, uuid: u128, name: &str, mode: i32, latency: i32) -> play::PlayerInfo {
@@ -433,7 +637,7 @@ index 5ab8c411ac..14a5501d7f 100644
          play::PlayerInfo {
              uuid,
              name: Some(name.to_owned()),
-@@ -1609,6 +1612,63 @@ impl Hub {
+@@ -1609,6 +1618,63 @@ impl Hub {
              show_hat: Some(guest.is_none_or(|g| g.info.model_customisation & 0x40 != 0)),
          }
      }
@@ -497,7 +701,7 @@ index 5ab8c411ac..14a5501d7f 100644
      /// ServerPlayer.getTabListDisplayName: the nickname, if any, as mods format it.
      fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
          let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);
-@@ -2930,8 +2990,16 @@ impl Hub {
+@@ -2930,8 +2996,16 @@ impl Hub {
          let prepare_span = crate::spans::guard("lan_track_prepare");
          let modified_particles =
              mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
