@@ -16,7 +16,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..f559b5a3c9 100644
+index da9c2eff0c..34e06144d5 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -91,6 +91,8 @@ impl crate::game::ServerGame<'_> {
@@ -129,21 +129,22 @@ index da9c2eff0c..f559b5a3c9 100644
      /// Remove a fake without treating it as a disconnect or saving it.
      pub fn player_remove_fake(&mut self, player: PlayerRef) -> bool {
          if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch())
-@@ -874,6 +929,77 @@ impl crate::game::ServerGame<'_> {
+@@ -874,6 +929,80 @@ impl crate::game::ServerGame<'_> {
          self.server.lan = Some(host);
          removed
      }
-+    /// Fake players never log in, so no logout or autosave path would ever write their items:
-+    /// this puts the whole inventory (carried slots, armour, offhand, equipment) into the
-+    /// world's `starling_bots` saved data under the uuid, where
-+    /// [`Self::player_load_bot_inventory`] reads it back. A name resolved against the profile
-+    /// service can carry a real account's uuid, which is why this is not `playerdata/<uuid>.dat`.
-+    pub fn player_save_bot_inventory(&mut self, player: PlayerRef) -> bool {
++    /// Fake players never log in, so no logout or autosave path would ever write them: this
++    /// stores the whole player record (`playerdata::player_tag`: position, rotation, health,
++    /// absorption, food, game mode, abilities, selected slot, effects, experience and the
++    /// inventory with its components) plus the mod's own state string, under the uuid, in the
++    /// world's `starling_bots` saved data. A name resolved against the profile service can
++    /// carry a real account's uuid, which is why this is not `playerdata/<uuid>.dat`.
++    pub fn player_save_bot_state(&mut self, player: PlayerRef, extra: &str) -> bool {
 +        if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
 +            return false;
 +        }
 +        let uuid = player.fields().uuid;
-+        let tag = {
++        let mut tag = {
 +            let Some(lan) = self.server.lan.as_ref() else {
 +                return false;
 +            };
@@ -157,52 +158,54 @@ index da9c2eff0c..f559b5a3c9 100644
 +            };
 +            sunrise_sim::lan::playerdata::player_tag(guest, self.items())
 +        };
-+        let inventory = tag
-+            .get("Inventory")
-+            .cloned()
-+            .unwrap_or(sunrise_core::nbt::Tag::List(Vec::new()));
++        if let sunrise_core::nbt::Tag::Compound(map) = &mut tag {
++            map.insert(
++                "starling_mod".into(),
++                sunrise_core::nbt::Tag::String(extra.into()),
++            );
++        }
 +        let key = format!("{uuid:032x}");
 +        let mut data = self.server.save.0.load_bot_inventories();
 +        if !matches!(data, sunrise_core::nbt::Tag::Compound(_)) {
 +            data = sunrise_core::nbt::Tag::Compound(Default::default());
 +        }
 +        if let sunrise_core::nbt::Tag::Compound(map) = &mut data {
-+            map.insert(key.as_str().into(), inventory);
++            map.insert(key.as_str().into(), tag);
 +        }
 +        self.server.save.0.save_bot_inventories(data)
 +    }
-+    /// Restore the items of a fake player's saved record onto the body it already has, leaving
-+    /// position, health, food and experience untouched (a fake that was just spawned keeps the
-+    /// place the server put it in).
-+    pub fn player_load_bot_inventory(&mut self, player: PlayerRef) -> bool {
++    /// Restore the whole record [`Self::player_save_bot_state`] stored — the body goes where it
++    /// stood, with the health, food, mode, effects and items it had — and hand back the mod's
++    /// own state string. The dimension is kept as it is now: a record restored into a body that
++    /// is already placed elsewhere must not move that body between levels.
++    pub fn player_load_bot_state(&mut self, player: PlayerRef) -> Option<String> {
 +        if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
-+            return false;
++            return None;
 +        }
 +        let uuid = player.fields().uuid;
 +        let key = format!("{uuid:032x}");
-+        let Some(inventory) = self.server.save.0.load_bot_inventories().get(key.as_str()).cloned() else {
-+            return false;
++        let tag = self.server.save.0.load_bot_inventories().get(key.as_str()).cloned()?;
++        let mut level = sunrise_sim::save::Level::default();
++        level.read_player(&tag);
++        let extra = match tag.get("starling_mod") {
++            Some(sunrise_core::nbt::Tag::String(s)) => Some(s.to_string_lossy()),
++            _ => None,
 +        };
-+        let mut record = sunrise_core::nbt::Tag::Compound(Default::default());
-+        if let sunrise_core::nbt::Tag::Compound(map) = &mut record {
-+            map.insert("Inventory".into(), inventory);
-+        }
-+        let (items, components) = sunrise_sim::save::Level::inventory_records(&record);
 +        let Some(lan) = self.server.lan.as_mut() else {
-+            return false;
++            return None;
 +        };
-+        let Some(index) = lan
++        let index = lan
 +            .hub
 +            .guests
 +            .iter()
-+            .position(|g| g.is_fake() && g.uuid == uuid)
-+        else {
-+            return false;
-+        };
++            .position(|g| g.is_fake() && g.uuid == uuid)?;
++        let mut dimension = String::new();
 +        lan.hub.guests.update(index, |guest| {
-+            sunrise_sim::lan::playerdata::apply_inventory_records(guest, &items, &components);
++            dimension = guest.dimension.clone();
++            sunrise_sim::lan::playerdata::apply_loaded(guest, &level);
++            guest.dimension = dimension.clone();
 +        });
-+        true
++        extra
 +    }
      /// `ServerPlayer.getRespawnConfig`: the player's respawn point as the
      /// game keeps it (the guest's record, or the acting player's in place),
@@ -257,28 +260,30 @@ index 767f70eb35..e2f5e58394 100644
              // Player.aiStep's entity contacts run with the player's body,
              // even when the level and its mobs are frozen. Flush their damage
 diff --git a/crates/sunrise-mod-vocab/src/host/player_fakes.rs b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
-index eea0a72188..803ff06059 100644
+index eea0a72188..185a7e9d10 100644
 --- a/crates/sunrise-mod-vocab/src/host/player_fakes.rs
 +++ b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
-@@ -15,6 +15,17 @@ pub trait PlayerFakesBackend {
+@@ -15,6 +15,19 @@ pub trait PlayerFakesBackend {
  #[doc(hidden)]
  #[sunrise_mod_api_macros::host_area]
  pub trait PlayerFakesBackendMut {
 +    /// Side: server.
-+    /// The fake player's whole inventory (carried slots, armour, offhand, equipment) written
-+    /// into this world's `starling_bots` saved data under the uuid. A fake player never logs
-+    /// in, so nothing else would ever persist its items. False when the handle is stale, the
-+    /// player is not a fake, or the write failed.
-+    fn player_save_bot_inventory(&mut self, player: PlayerRef) -> bool;
++    /// The whole fake player record — where it stands and which way it faces, its health,
++    /// absorption, food, game mode, abilities, selected slot, effects, experience and its
++    /// inventory with components — written under its uuid into this world's `starling_bots`
++    /// saved data, together with the mod's own `extra` state string. A fake player never logs
++    /// in, so nothing else would ever persist it. False when the handle is stale, the player is
++    /// not a fake, or the write failed.
++    fn player_save_bot_state(&mut self, player: PlayerRef, extra: &str) -> bool;
 +    /// Side: server.
-+    /// The items of that saved record put back on the fake player's live body, leaving
-+    /// position, health, food and experience alone. False when there is no record or the
-+    /// handle is stale.
-+    fn player_load_bot_inventory(&mut self, player: PlayerRef) -> bool;
++    /// That record put back on the fake player's live body, which moves to where it stood and
++    /// takes the health, food, mode, effects and items it had (the dimension it is in now is
++    /// kept). Returns the mod's state string saved with it, when there was a record.
++    fn player_load_bot_state(&mut self, player: PlayerRef) -> Option<String>;
      /// Side: server.
      /// A fake player acts as a player does, through the game's own path for the action
      /// (`ServerGamePacketListenerImpl.handleUseItemOn` / `handleUseItem` / `handleInteract`'s
-@@ -44,4 +55,11 @@ pub trait PlayerFakesBackendMut {
+@@ -44,4 +57,11 @@ pub trait PlayerFakesBackendMut {
      /// Side: server.
      /// Remove a fake without treating it as a disconnect or saving it.
      fn player_remove_fake(&mut self, player: PlayerRef) -> bool;
@@ -375,9 +380,18 @@ index 5ab8c411ac..05990a7bae 100644
      fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
          let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);
 diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/lan/playerdata.rs
-index 4961ac9c9b..33660d31cf 100644
+index 4961ac9c9b..3f0af87a83 100644
 --- a/crates/sunrise-sim/src/lan/playerdata.rs
 +++ b/crates/sunrise-sim/src/lan/playerdata.rs
+@@ -301,7 +301,7 @@ fn saved_attachments(level: &Level) -> Option<&sunrise_core::nbt::Compound> {
+ }
+ 
+ /// `Entity.load` overlays entries from disk on the newly constructed player's attachments.
+-fn apply_loaded(guest: &mut Guest, level: &Level) {
++pub fn apply_loaded(guest: &mut Guest, level: &Level) {
+     apply_player_fields(guest, level);
+     if let Some(data) = saved_attachments(level) {
+         guest.attachments.read_saved_over(data.clone());
 @@ -420,12 +420,29 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
      if level.ender_items.len() == 27 {
          guest.ender_items = level.ender_items.clone();
