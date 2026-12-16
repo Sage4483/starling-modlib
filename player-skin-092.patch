@@ -16,7 +16,7 @@ index 1402716ba5..80da7be2aa 100644
      }
  
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-index da9c2eff0c..e339eb7d12 100644
+index da9c2eff0c..f5c8633cfd 100644
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 @@ -65,6 +65,13 @@ impl PlayerTurn {
@@ -165,9 +165,9 @@ index da9c2eff0c..e339eb7d12 100644
 +        guest.dimension = dimension;
 +        guest.properties = profile;
          host.hub.guests.push(guest);
-+        // Its list entry reaches everyone here, and with it the profile's skin and cape: a fake
-+        // never logs in, so nothing else would announce it.
-+        host.hub.announce_fake(uuid);
++        // Its list entry reaches everyone here, and with it the profile's skin and cape, and its
++        // body enters the level's tracking: a fake never logs in, so nothing else would do either.
++        host.hub.place_fake(uuid);
          host.play.insert(
              conn,
              crate::game::server_side::lan_actions_server::GuestPlay::default(),
@@ -393,7 +393,7 @@ index 7f6503f42e..ccafde79a2 100644
      /// `max-players`), as the server list shows it. Logins at or above the limit
      /// are refused unless they bypass it. None where no server is open to players
 diff --git a/crates/sunrise-sim/src/lan/hub.rs b/crates/sunrise-sim/src/lan/hub.rs
-index 5ab8c411ac..05990a7bae 100644
+index 5ab8c411ac..14a5501d7f 100644
 --- a/crates/sunrise-sim/src/lan/hub.rs
 +++ b/crates/sunrise-sim/src/lan/hub.rs
 @@ -1584,10 +1584,13 @@ impl Hub {
@@ -411,10 +411,32 @@ index 5ab8c411ac..05990a7bae 100644
          play::PlayerInfo {
              uuid,
              name: Some(name.to_owned()),
-@@ -1609,6 +1612,41 @@ impl Hub {
+@@ -1609,6 +1612,63 @@ impl Hub {
              show_hat: Some(guest.is_none_or(|g| g.info.model_customisation & 0x40 != 0)),
          }
      }
++    /// Places a connectionless fake in the level in place: a fake never joins, so nothing else
++    /// would mark it placed, and an unplaced guest is neither tracked by anyone's client nor
++    /// listed. Its body joins the level's entities from the next tick on, as a joining player's
++    /// does, and its list entry goes out.
++    pub fn place_fake(&mut self, uuid: u128) -> bool {
++        let Some(i) = self
++            .guests
++            .iter()
++            .position(|g| g.uuid == uuid && g.is_fake())
++        else {
++            return false;
++        };
++        let ticks = self.ticks;
++        self.guests.update(i, |g| {
++            g.placed = true;
++            g.placed_at = ticks;
++            g.level_entered = ticks;
++            g.last_reported = (g.position, [g.yaw, g.pitch]);
++        });
++        self.announce_fake(uuid);
++        true
++    }
 +    /// Tells everyone already placed about a fake player's list entry. A fake never logs in, so
 +    /// nothing else announces it: this is what puts it in the tab list and hands its profile
 +    /// (its skin and cape, when it was made with one) to the clients.
@@ -453,6 +475,24 @@ index 5ab8c411ac..05990a7bae 100644
      /// ServerPlayer.getTabListDisplayName: the nickname, if any, as mods format it.
      fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
          let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);
+@@ -2930,8 +2990,16 @@ impl Hub {
+         let prepare_span = crate::spans::guard("lan_track_prepare");
+         let modified_particles =
+             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
++        // The bodies the level's clients track: the players placed here, and the fakes placed
++        // here, which are bodies without a client of their own. A fake is not one of the level's
++        // viewers below, so it is never sent anything.
+         let placed: Vec<usize> = (0..self.guests.len())
+-            .filter(|&i| self.here(&self.guests[i]) && self.guests[i].body_present())
++            .filter(|&i| {
++                let g = &self.guests[i];
++                let body_here = self.here(g)
++                    || (g.is_fake() && g.placed && g.dimension == self.config.dimension);
++                body_here && g.body_present()
++            })
+             .collect();
+         let guest_states: Vec<_> = placed
+             .iter()
 diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/lan/playerdata.rs
 index 4961ac9c9b..3f0af87a83 100644
 --- a/crates/sunrise-sim/src/lan/playerdata.rs
