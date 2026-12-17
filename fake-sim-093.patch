@@ -1,0 +1,199 @@
+diff --git a/crates/sunrise-sim/src/lan/guest.rs b/crates/sunrise-sim/src/lan/guest.rs
+--- a/crates/sunrise-sim/src/lan/guest.rs
++++ b/crates/sunrise-sim/src/lan/guest.rs
+@@ -863,8 +863,13 @@
+     pub fn participates_online(&self) -> bool {
+         self.kind == GuestKind::Network
+     }
++    /// Whether the guest takes part in the player simulation: ticks as a `ServerPlayer` does,
++    /// is saved like one, is known to the mobs (`mob_players`), opens its own menus and is
++    /// counted by the spawn and redstone scans. A placed fake is a `ServerPlayer` with no
++    /// net handler in Carpet, so it answers yes once placed; an unplaced one is still being
++    /// built and answers no.
+     pub fn participates_in_player_simulation(&self) -> bool {
+-        self.kind == GuestKind::Network
++        self.kind == GuestKind::Network || (self.kind == GuestKind::Fake && self.placed)
+     }
+     /// A connectionless player a mod made (`Host::fake_player`): what `PlayerRef::is_fake`
+     /// answers, and what may `perform_action`.
+@@ -883,9 +888,13 @@
+             && self.sender.is_live()
+     }
+     /// Whether the guest is online and placed in level `dimension`: one of the
+-    /// level's players (`ServerLevel.players`).
++    /// level's players (`ServerLevel.players`). A placed fake is one too — Carpet keeps its
++    /// fake players in `serverLevel.players()` — while its absent net handler only means
++    /// packets addressed to it go nowhere (`PlayerSender::disabled`).
+     pub fn placed_in(&self, dimension: &str) -> bool {
+-        self.participates_online() && self.placed && self.dimension == dimension
++        (self.participates_online() || self.is_fake())
++            && self.placed
++            && self.dimension == dimension
+     }
+     /// Whether the guest is sent level `dimension`: placed in it, or held, which
+     /// looks at it without being part of it.
+diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/lan/playerdata.rs
+--- a/crates/sunrise-sim/src/lan/playerdata.rs
++++ b/crates/sunrise-sim/src/lan/playerdata.rs
+@@ -38,6 +38,39 @@
+     directory_path(world).join(format!("{}.dat", uuid_string(uuid)))
+ }
+ 
++/// Fake players' own directory (`playerbot`), created on first use. A fake's record lives
++/// here rather than in `players/data`: a name resolved against the profile service can carry
++/// a real account's uuid, and writing there would overwrite that player's save. One file per
++/// fake — the same per-player shape as `players/data`, so a single bot can be backed up,
++/// edited or deleted on its own.
++pub fn bot_directory(world: &Path) -> PathBuf {
++    let dir = bot_directory_path(world);
++    if let Err(e) = std::fs::create_dir_all(&dir) {
++        log::warn!("Sunrise: {} is not created: {e}", dir.display());
++    }
++    dir
++}
++
++fn bot_directory_path(world: &Path) -> PathBuf {
++    world.join("playerbot")
++}
++
++/// The file a fake player's record lives in (`playerbot/<uuid>.dat`).
++pub fn bot_path(world: &Path, uuid: u128) -> PathBuf {
++    bot_directory_path(world).join(format!("{}.dat", uuid_string(uuid)))
++}
++
++/// The file a guest's record lives in: `players/data` for a real player, `playerbot` for a
++/// fake. Every save and load of a guest goes through this, so the split needs no per-caller
++/// branch.
++pub fn file_for(guest: &Guest, world: &Path) -> PathBuf {
++    if guest.is_fake() {
++        bot_path(world, guest.uuid)
++    } else {
++        path(world, guest.uuid)
++    }
++}
++
+ /// `UUIDUtil.uuidToIntArray`.
+ pub fn uuid_ints(uuid: u128) -> [i32; 4] {
+     [
+@@ -83,6 +116,15 @@
+ /// save cut off between its two renames leaves).
+ fn read_saved(world: &Path, uuid: u128) -> Option<Tag> {
+     let file = path(world, uuid);
++    let mut tag = read_dat(&file).or_else(|| read_dat(&file.with_extension("dat_old")))?;
++    crate::save::adopt_horizon_player(&mut tag);
++    Some(tag)
++}
++
++/// [`read_saved`] for a guest, from the file [`file_for`] names: a fake's record is its own
++/// file under `playerbot`, never a real account's `players/data` entry.
++fn read_saved_for(guest: &Guest, world: &Path) -> Option<Tag> {
++    let file = file_for(guest, world);
+     let mut tag = read_dat(&file).or_else(|| read_dat(&file.with_extension("dat_old")))?;
+     crate::save::adopt_horizon_player(&mut tag);
+     Some(tag)
+@@ -121,7 +163,7 @@
+ }
+ 
+ pub fn load(guest: &mut Guest, world: &Path) -> bool {
+-    let Some(tag) = read_saved(world, guest.uuid) else {
++    let Some(tag) = read_saved_for(guest, world) else {
+         return false;
+     };
+     let mut level = Level::default();
+@@ -495,7 +537,7 @@
+     items: &crate::items::Items,
+     encode_context: CodecContext<'_>,
+ ) -> bool {
+-    let file = path(world, guest.uuid);
++    let file = file_for(guest, world);
+     let tag = player_tag_with_context(guest, items, encode_context);
+     back_up_unreadable_player(&file);
+     match write_dat(&file, tag) {
+@@ -520,7 +562,7 @@
+     items: &crate::items::Items,
+     encode_context: CodecContext<'_>,
+ ) -> Result<(), String> {
+-    let file = path(world, guest.uuid);
++    let file = file_for(guest, world);
+     let tag = player_tag_with_context(guest, items, encode_context);
+     back_up_unreadable_player(&file);
+     crate::save::write_dat_durable(&file, tag)
+@@ -579,7 +621,7 @@
+         items: &crate::items::Items,
+         encode_context: CodecContext<'_>,
+     ) {
+-        let file = path(world, guest.uuid);
++        let file = file_for(guest, world);
+         let tag = player_tag_with_context(guest, items, encode_context);
+         let snapshot = Snapshot {
+             uuid: guest.uuid,
+diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+--- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+@@ -1014,15 +1014,17 @@
+                 sunrise_core::nbt::Tag::String(extra.into()),
+             );
+         }
+-        let key = format!("{uuid:032x}");
+-        let mut data = self.server.save.0.load_bot_inventories();
+-        if !matches!(data, sunrise_core::nbt::Tag::Compound(_)) {
+-            data = sunrise_core::nbt::Tag::Compound(Default::default());
+-        }
+-        if let sunrise_core::nbt::Tag::Compound(map) = &mut data {
+-            map.insert(key.as_str().into(), tag);
+-        }
+-        self.server.save.0.save_bot_inventories(data)
++        // One file per fake (`playerbot/<uuid>.dat`), the same shape as `players/data`:
++        // backing up, hand-editing or deleting one bot touches nothing else.
++        let file =
++            sunrise_sim::lan::playerdata::bot_path(&self.server.world_root, uuid);
++        match sunrise_sim::save::write_dat(&file, tag) {
++            Ok(()) => true,
++            Err(e) => {
++                log::warn!("Sunrise: {} is not saved: {e}", file.display());
++                false
++            }
++        }
+     }
+     /// Restore the whole record [`Self::player_save_bot_state`] stored — the body goes where it
+     /// stood, with the health, food, mode, effects and items it had — and hand back the mod's
+@@ -1033,8 +1035,21 @@
+             return None;
+         }
+         let uuid = player.fields().uuid;
+-        let key = format!("{uuid:032x}");
+-        let tag = self.server.save.0.load_bot_inventories().get(key.as_str()).cloned()?;
++        let file =
++            sunrise_sim::lan::playerdata::bot_path(&self.server.world_root, uuid);
++        let tag = sunrise_sim::save::read_dat(&file)
++            .or_else(|| sunrise_sim::save::read_dat(&file.with_extension("dat_old")))
++            .or_else(|| {
++                // Builds before `playerbot/<uuid>.dat` kept every fake in one
++                // `data/minecraft/starling_bots.dat`; a bot saved there still loads once.
++                let key = format!("{uuid:032x}");
++                self.server
++                    .save
++                    .0
++                    .load_bot_inventories()
++                    .get(key.as_str())
++                    .cloned()
++            })?;
+         let mut level = sunrise_sim::save::Level::default();
+         level.read_player(&tag);
+         let extra = match tag.get("starling_mod") {
+diff --git a/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs b/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs
+--- a/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs
++++ b/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs
+@@ -2141,7 +2141,11 @@
+             let fake = Guest::connectionless(fake_id, 2, "fake".into(), 2, [0.0; 3], motion);
+             assert!(fake.placed && fake.motion.is_some());
+             assert!(fake.loaded && fake.client_loaded());
+-            assert!(!fake.participates_online() && !fake.participates_in_player_simulation());
++            assert!(!fake.participates_online());
++            assert!(
++                fake.participates_in_player_simulation(),
++                "a placed fake is a ServerPlayer without a net handler"
++            );
+             assert_eq!((fake.game_mode, fake.permission, fake.input), (0, 0, 0));
+             assert!(fake.vehicle.is_none() && fake.bed.is_none() && fake.menu.is_none());
+             let (tx, rx) = std::sync::mpsc::channel();
