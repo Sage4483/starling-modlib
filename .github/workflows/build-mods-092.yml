@@ -61,10 +61,12 @@ jobs:
           git init -q .
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-seed.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-091.patch"
-          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-ui-092.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-ui-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/jei-zh-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-built-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-launcher-092.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bundle-java-mirror-092.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-text-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bugfix-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hazard-092.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bullet-rng-092.patch"

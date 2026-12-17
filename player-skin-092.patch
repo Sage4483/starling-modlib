@@ -878,3 +878,91 @@ index da99f049cb..c15b1b2785 100644
      /// `LivingEntity.addAdditionalSaveData` / `ServerPlayer.addAdditionalSaveData`:
      /// the live fall fields and the player's empty brain are saved too.
      pub fn player_tag(&self, items: &crate::items::Items) -> Tag {
+
+diff --git a/crates/sunrise-gameplay-common/src/game/side_ops/world.rs b/crates/sunrise-gameplay-common/src/game/side_ops/world.rs
+--- a/crates/sunrise-gameplay-common/src/game/side_ops/world.rs
++++ b/crates/sunrise-gameplay-common/src/game/side_ops/world.rs
+@@ -172,6 +172,12 @@
+         crate::game::commands_common::target_id(target)
+     }
+     fn side_server_resident_entity(game: &Self::Game<'_>, id: u32) -> EntityLookup<Target>;
++    /// 假人（NPC 玩家）按网络 id 取实体。原版 `Level.getEntity` 把玩家族排除在外，
++    /// 假人属于玩家族，所以一切走 `level_entity` 的路径（攻击、右键、相机、拾取）都取不到它。
++    /// 这里给假人留一个旁路，默认无假人。
++    fn side_fake_level_entity(_game: &Self::Game<'_>, _id: i32) -> Option<Target> {
++        None
++    }
+     fn side_remote_sea_level(&self) -> Option<i32>;
+     fn side_remote_environment(&self) -> Option<&Environment>;
+     fn side_remote_dimension_context(&self) -> Option<(&str, Option<&DimensionFacts>)>;
+
+diff --git a/crates/sunrise-gameplay-common/src/game/administration/commands_common.rs b/crates/sunrise-gameplay-common/src/game/administration/commands_common.rs
+--- a/crates/sunrise-gameplay-common/src/game/administration/commands_common.rs
++++ b/crates/sunrise-gameplay-common/src/game/administration/commands_common.rs
+@@ -851,6 +851,13 @@
+     /// `Level.getEntity`: the entity of the level in place with a network
+     /// id, players aside.
+     fn level_entity(&self, id: i32) -> Option<Target> {
++        // 假人是玩家族，被下面的 `Kind::Player` 过滤掉；先问一次假人旁路，
++        // 否则攻击、右键、相机、拾取这些按 id 取实体的路径对假人全部落空。
++        if let Some(fake) =
++            <Self::State as crate::game::side_ops::world::SideOps>::side_fake_level_entity(self, id)
++        {
++            return Some(fake);
++        }
+         let id = id as u32;
+         match <Self::State as crate::game::side_ops::world::SideOps>::side_server_resident_entity(
+             self, id,
+
+diff --git a/crates/sunrise-gameplay/src/game/side_ops/world.rs b/crates/sunrise-gameplay/src/game/side_ops/world.rs
+--- a/crates/sunrise-gameplay/src/game/side_ops/world.rs
++++ b/crates/sunrise-gameplay/src/game/side_ops/world.rs
+@@ -61,6 +61,9 @@
+     fn side_server_resident_entity(game: &Self::Game<'_>, id: u32) -> EntityLookup<Target> {
+         game.server_resident_entity(id)
+     }
++    fn side_fake_level_entity(game: &Self::Game<'_>, id: i32) -> Option<Target> {
++        game.fake_level_entity(id)
++    }
+     fn side_remote_sea_level(&self) -> Option<i32> {
+         None
+     }
+
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_pvp.rs b/crates/sunrise-gameplay/src/game/network/lan_pvp.rs
+--- a/crates/sunrise-gameplay/src/game/network/lan_pvp.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_pvp.rs
+@@ -159,7 +159,13 @@
+         host.hub
+             .guests
+             .iter()
+-            .find(|g| g.entity_id == id && g.conn != conn && host.hub.here(g) && !g.dead)
++            // 假人不在 `here` 里（它没有连接），但它站在这个维度就是能被打的目标。
++            .find(|g| {
++                g.entity_id == id
++                    && g.conn != conn
++                    && (host.hub.here(g) || host.hub.fake_here(g))
++                    && !g.dead
++            })
+             .map(|g| Victim::Guest(g.conn))
+     }
+ 
+
+diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
+@@ -212,12 +212,9 @@
+         let Some(host) = self.server.lan.as_ref() else {
+             return Err(ActionRefused::Stale);
+         };
+-        let aimed = if let Some(g) = host
+-            .hub
+-            .guests
+-            .iter()
+-            .find(|g| g.entity_id == id && g.conn != conn && host.hub.here(g))
+-        {
++        let aimed = if let Some(g) = host.hub.guests.iter().find(|g| {
++            g.entity_id == id && g.conn != conn && (host.hub.here(g) || host.hub.fake_here(g))
++        }) {
+             Some(("minecraft:player".to_owned(), g.position))
+         } else {
+             // The mod hooks hear no natural fence knot (#13036).
