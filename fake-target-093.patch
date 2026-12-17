@@ -1,0 +1,182 @@
+--- a/crates/sunrise-sim/src/mobs.rs
++++ b/crates/sunrise-sim/src/mobs.rs
+@@ -3162,6 +3162,11 @@
+     pub dragon: Option<(u32, TargetInfo)>,
+     /// The separately simulated armor stands (`LivingEntity` causes for `Warden.hurtServer`).
+     pub armor_stands: &'a [crate::entities::ArmorStand],
++    /// The placed fake players of this level, by entity id, as targets: a
++    /// goal that reaches one gets `Who::Mob(id)`, the id space of every
++    /// entity, so damage lands on the fake's own body like on a mob's. Empty
++    /// on a side without fakes (and always on a client).
++    pub fake_players: std::sync::Arc<[(u32, TargetInfo)]>,
+     /// The boats and rafts a lead can hang on (`Holder::Boat`): id and state.
+     pub leash_boats: &'a [(u32, leash::HolderState)],
+     /// `others` by position, when the caller keeps one (the mob ticks).
+--- a/crates/sunrise-sim/src/mobs/world.rs
++++ b/crates/sunrise-sim/src/mobs/world.rs
+@@ -723,6 +723,14 @@
+                     creative: false,
+                     passenger: s.passenger,
+                 })
++                // A placed fake player holds its place in the entity id space,
++                // not in `others`: its body is what mobs reach by that id.
++                .or_else(|| {
++                    self.fake_players
++                        .iter()
++                        .find(|(fid, _)| *fid == id)
++                        .map(|(_, info)| *info)
++                })
+                 .or_else(|| {
+                     self.armor_stands.iter().find(|s| s.core.id == id).map(|s| {
+                         let (width, height, eye) = s.probe_dimensions();
+--- a/crates/sunrise-sim/src/mobs/goals/target.rs
++++ b/crates/sunrise-sim/src/mobs/goals/target.rs
+@@ -183,6 +183,27 @@
+             Prey::Player => {
+                 if m.can_target_player(cx.w, range, true) {
+                     self.found = Some(Who::Player);
++                } else if !m.spares_players(cx.w) {
++                    // A placed fake player is a player to a goal: the same
++                    // range and sight the selected one needed, nearest first,
++                    // reached by its own entity id so the hit lands on it.
++                    let mut best: Option<(u32, f64)> = None;
++                    for (id, info) in cx.w.fake_players.iter() {
++                        if !info.alive || info.creative || !info.can_be_seen_as_enemy {
++                            continue;
++                        }
++                        let distance_sqr = m.distance_sqr(info.position);
++                        if distance_sqr > range * range
++                            || best.is_some_and(|(_, d)| distance_sqr >= d)
++                            || !m.sees(cx.w, Who::Mob(*id))
++                        {
++                            continue;
++                        }
++                        best = Some((*id, distance_sqr));
++                    }
++                    if let Some((id, _)) = best {
++                        self.found = Some(Who::Mob(id));
++                    }
+                 }
+             }
+             prey => {
+--- a/crates/sunrise-gameplay-common/src/game/mobs/creatures/world_view.rs
++++ b/crates/sunrise-gameplay-common/src/game/mobs/creatures/world_view.rs
+@@ -21,6 +21,9 @@
+     pub asks_baby_spawn: bool,
+     pub who_lookup: Option<&'s dyn sunrise_sim::mobs::WhoLookup>,
+     pub difficulty: sunrise_sim::mobs::spawning::LocalDifficulty,
++    /// The level's placed fake players, by entity id, as mob targets; empty
++    /// when the side has none (a client always).
++    pub fakes: std::sync::Arc<[(u32, sunrise_sim::mobs::TargetInfo)]>,
+ }
+ 
+ pub trait WorldViewExt<'__sg>: crate::game::SideGame<'__sg> {
+@@ -65,6 +68,7 @@
+             live_mobs: None,
+             dragon: self.dragon_target(),
+             armor_stands: &self.entities.armor_stands,
++            fake_players: params.fakes,
+             leash_boats: params.leash_boats,
+             others_grid: None,
+             others_index: None,
+--- a/crates/sunrise-gameplay/src/game/mobs/creatures/world_view_server.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/creatures/world_view_server.rs
+@@ -119,7 +119,49 @@
+                         .next()
+                         .map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]),
+                 ),
++                fakes: self.fake_targets(),
+             },
+         )
+     }
++
++    /// The fake players placed in this level, as mob targets by entity id: a
++    /// mob that picks one reaches `Who::Mob(id)`, and `target_info` resolves
++    /// that id through the same table, so `hurt` lands on the fake's body.
++    fn fake_targets(&self) -> std::sync::Arc<[(u32, sunrise_sim::mobs::TargetInfo)]> {
++        let dim = self.common.dim.id();
++        let mut out: Vec<(u32, sunrise_sim::mobs::TargetInfo)> = Vec::new();
++        for host in self.server.lan.iter() {
++            if host.hub.config.dimension != dim {
++                continue;
++            }
++            for g in host.hub.guests.iter() {
++                if !g.is_fake() || !g.placed || g.dead || g.released || g.spectator() {
++                    continue;
++                }
++                let [x, y, z] = g.position;
++                // `Avatar.DEFAULT_WIDTH` / height / eye height: a fake wears
++                // the same body a player does.
++                let (half, height, eye) = (0.3_f64, 1.8_f64, 1.62_f64);
++                let bounds = sunrise_core::geometry::Aabb::new(
++                    sunrise_core::geometry::Vec3::new(x - half, y, z - half),
++                    sunrise_core::geometry::Vec3::new(x + half, y + height, z + half),
++                );
++                out.push((
++                    g.entity_id as u32,
++                    sunrise_sim::mobs::TargetInfo {
++                        position: sunrise_core::geometry::Vec3::new(x, y, z),
++                        eye_y: y + eye,
++                        bounds,
++                        hitbox: bounds,
++                        alive: g.health > 0.0,
++                        can_be_seen_as_enemy: true,
++                        is_player: true,
++                        creative: g.creative() || g.spectator(),
++                        passenger: g.vehicle.is_some(),
++                    },
++                ));
++            }
++        }
++        out.into()
++    }
+ }
+--- a/crates/sunrise-gameplay/src/game/mobs/creatures/borrowed_tick_server.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/creatures/borrowed_tick_server.rs
+@@ -751,7 +751,7 @@
+                             player: None,
+                             teams: std::sync::Arc::clone(&base.teams),
+                             section_writer: None,
+-                            ..base
++                            ..base.clone()
+                         };
+                         let kept = sunrise_sim::mobs::ai::despawn_check(m, &w);
+                         m.despawn = mod_api::Despawn::default();
+@@ -967,7 +967,7 @@
+                         player_selection: selection.as_ref(),
+                         teams: std::sync::Arc::clone(&base.teams),
+                         section_writer: None,
+-                        ..base
++                        ..base.clone()
+                     };
+                     w.section_writer = live_section_observer.as_ref().map(|observer| {
+                         let epoch = observer.borrow().epoch();
+--- a/crates/sunrise-client-gameplay/src/game/mobs/creatures/world_view_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/mobs/creatures/world_view_client.rs
+@@ -255,6 +255,8 @@
+                 asks_baby_spawn: false,
+                 who_lookup: None,
+                 difficulty: self.common.local_difficulty(at),
++                // A client has no fake player's body of its own to hand out.
++                fakes: Arc::new([]),
+             },
+         )
+     }
+--- a/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
+@@ -1754,6 +1754,15 @@
+         if !self.screen_hooks_open() {
+             return None;
+         }
++        // A mod screen draws no hud batch, and a character from the input
++        // method arrives outside a frame, where there is no framebuffer to
++        // cut one from: without this the screen can not be observed, and
++        // `screen_chars_dispatch` drops every character a mod's own text field
++        // asked its keyboard for.
++        if self.client.screen == Screen::Mod {
++            let (width, height) = self.gui_size();
++            return Some(self.screen_view_at(Screen::Mod, [0.0, 0.0, width, height]));
++        }
+         let framebuffer = self.renderer_framebuffer()?;
+         let batch = self.interface_batch(framebuffer);
+         if self.client.screen != Screen::Playing {
