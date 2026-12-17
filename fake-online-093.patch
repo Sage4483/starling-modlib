@@ -1,0 +1,41 @@
+diff --git a/crates/sunrise-sim/src/lan/hub.rs b/crates/sunrise-sim/src/lan/hub.rs
+--- a/crates/sunrise-sim/src/lan/hub.rs
++++ b/crates/sunrise-sim/src/lan/hub.rs
+@@ -1298,24 +1298,30 @@
+     pub fn online_players(&self) -> impl Iterator<Item = &Guest> {
+         self.guests.simulation_iter().filter(|g| self.online(g))
+     }
+-    /// Whether `g` is a placed network player, or the one whose logout the mods are hearing.
++    /// Whether `g` is a placed network player, the one whose logout the mods are hearing, or
++    /// a placed fake: Carpet's fake players are real `ServerPlayer`s in the player list, and a
++    /// fake here answers the same way, so `/list`, `@a`/`@p`, the player list packet and
++    /// `server_players()` see it. It has no connection, so nothing is actually sent to it
++    /// (`PlayerSender::disabled`).
+     pub fn online(&self, g: &Guest) -> bool {
+-        (g.placed || self.departing == Some(g.conn)) && g.participates_online()
++        ((g.placed || self.departing == Some(g.conn)) && g.participates_online())
++            || (g.placed && g.is_fake())
+     }
+-    /// The number of network guests, including those still joining.
++    /// The number of guests counted as players, including those still joining and the placed
++    /// fakes: a lone player with a fake beside it is not an empty server, as in Carpet.
+     pub fn online_count(&self) -> usize {
+         self.guests
+             .simulation_iter()
+-            .filter(|g| g.participates_online())
++            .filter(|g| g.participates_online() || g.is_fake())
+             .count()
+     }
+     /// Whether an online guest is placed in the level in place (`config.dimension`).
+     pub fn here(&self, g: &Guest) -> bool {
+         g.placed_in(&self.config.dimension)
+     }
+-    /// A fake body standing in this level. `here` asks for an online participant, which a
+-    /// fake never is; the world still has it — under a plate, in a spawn scan, in
+-    /// `@e[type=player]` — so those readers ask this instead.
++    /// A fake body standing in this level. `here` asks for a placed `online` guest, which a
++    /// fake is only for the readers that go through `online`; the blocks and the scans ask
++    /// this instead, so a fake under a plate, in a spawn scan or in `@e[type=player]` counts.
+     pub fn fake_here(&self, g: &Guest) -> bool {
+         g.is_fake() && g.placed && g.dimension == self.config.dimension
+     }

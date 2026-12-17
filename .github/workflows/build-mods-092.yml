@@ -90,6 +90,7 @@ jobs:
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/block-ghost-092.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/player-skin-092.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/soft-keyboard-093.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-online-093.patch"
           python3 "$GITHUB_WORKSPACE/scripts/structure_scan.py"
           python3 "$GITHUB_WORKSPACE/scripts/pick_peek.py"
           python3 "$GITHUB_WORKSPACE/scripts/map_gestures.py"
