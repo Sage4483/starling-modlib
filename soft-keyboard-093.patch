@@ -20,43 +20,61 @@ diff --git a/crates/sunrise-mod-vocab/src/host/client_input.rs b/crates/sunrise-
 diff --git a/crates/sunrise-client-gameplay/src/game/client_side.rs b/crates/sunrise-client-gameplay/src/game/client_side.rs
 --- a/crates/sunrise-client-gameplay/src/game/client_side.rs
 +++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
-@@ -88,6 +88,7 @@
+@@ -88,6 +88,8 @@
  #[cfg(feature = "client")]
  #[path = "interface/clipboard.rs"]
  pub(in crate::game) mod clipboard;
++#[path = "interface/soft_keyboard.rs"]
 +pub(in crate::game) mod soft_keyboard;
  #[cfg(feature = "client")]
  #[cfg(test)]
  #[path = "interface/cloud_height_frame_tests.rs"]
-
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs b/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs
 new file mode 100644
 --- /dev/null
 +++ b/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs
-@@ -0,0 +1,26 @@
-+//! The phone's own keyboard for a mod's own text field: the Android IME mirror
-+//! (`StarlingActivity.showTextMirror`), which Starling's mobile layer already polls and
-+//! feeds back as ordinary `CharacterTyped` events.
+@@ -0,0 +1,44 @@
++//! 让 mod 自己画的文本框也能弹出手机输入法：走 Starling 现成的文本镜像通道
++//! （`StarlingActivity.showTextMirror`），在键盘上键入的字以普通 `CharacterTyped`
++//! 事件回到游戏，mod 手绘的输入框照常收字。桌面端没有软键盘，两个方法都退化为空操作。
 +use super::*;
 +
 +impl crate::game::ClientGame<'_> {
-+    /// Shows the on-screen keyboard with `text` in its editor. The keys typed there come back
-+    /// through `ime_commit`, so a mod's hand-drawn field receives them like any other text.
++    /// 显示软键盘并把 `text` 放进它的编辑器。没有本地窗口（服务端或无头宿主）或不在
++    /// 安卓上时返回 false；`cursor` 传负数表示放到末尾，`max` 传 0 表示不限长度。
++    #[cfg(target_os = "android")]
 +    pub(in crate::game) fn show_soft_keyboard(
 +        &self,
 +        text: &str,
-+        _cursor: i32,
-+        _max: i32,
++        cursor: i32,
++        max: i32,
 +    ) -> bool {
 +        if !self.common.native_window() {
 +            return false;
 +        }
-+        crate::game::starling::mobile_controls::mobile_platform::show(text);
++        let len = text.chars().count() as i32;
++        let cursor = if cursor < 0 { len } else { cursor };
++        let max = if max <= 0 { 256 } else { max };
++        crate::android::text_mirror(true, text, cursor, cursor, max, 6 << 8, 1);
 +        true
 +    }
 +
-+    /// Puts the on-screen keyboard away.
-+    pub(in crate::game) fn hide_soft_keyboard(&self) {
-+        crate::game::starling::mobile_controls::mobile_platform::hide();
++    #[cfg(not(target_os = "android"))]
++    pub(in crate::game) fn show_soft_keyboard(
++        &self,
++        _text: &str,
++        _cursor: i32,
++        _max: i32,
++    ) -> bool {
++        false
 +    }
++
++    /// 收起软键盘。
++    #[cfg(target_os = "android")]
++    pub(in crate::game) fn hide_soft_keyboard(&self) {
++        crate::android::hide_text_mirror();
++    }
++
++    #[cfg(not(target_os = "android"))]
++    pub(in crate::game) fn hide_soft_keyboard(&self) {}
 +}
