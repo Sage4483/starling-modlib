@@ -87,15 +87,6 @@ index 26b5f36a..aafb25f9 100644
                      && candidate_exclusion(&function.attrs, &function.sig, None, false)
                          .is_none() =>
              {
-@@ -481,7 +504,7 @@ fn functions<'a>(
-                 });
-             }
-             Item::Impl(block)
--                if !mod_source::modules::gated(&block.attrs)
-+                if !hidden(&block.attrs)
-                     && matches!(&*block.self_ty, Type::Path(ty) if ty.qself.is_none()) =>
-             {
-                 if !lifetimes_only(&block.generics) {
 @@ -565,7 +588,7 @@ fn inventory(
              Item::Mod(inline) => {
                  if let Some((_, inner)) = &inline.content {
@@ -105,21 +96,3 @@ index 26b5f36a..aafb25f9 100644
                              || mod_source::modules::test_only(&inline.attrs))
                          .then_some("conditional/test module")
                      });
-@@ -582,7 +605,7 @@ fn inventory(
-             Item::Fn(function) => record(&function.attrs, &function.sig, inherited, counts),
-             Item::Impl(block) => {
-                 let reason = inherited.or_else(|| {
--                    if mod_source::modules::gated(&block.attrs) {
-+                    if hidden(&block.attrs) {
-                         Some("conditional impl")
-                     } else if !lifetimes_only(&block.generics) {
-                         Some("impl type/const generics")
-@@ -707,7 +730,7 @@ pub(crate) fn marked(root: &Path, layout: source::SourceLayout) -> Result<Vec<Ma
-                                     None => None,
-                                 }
-                                 .or_else(|| {
--                                    mod_source::modules::gated(&block.attrs)
-+                                    hidden(&block.attrs)
-                                         .then_some("conditional impl")
-                                 });
-                             if let Some(reason) = reason {

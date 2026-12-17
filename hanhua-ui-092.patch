@@ -93,26 +93,26 @@ index 1d7f8c03dc..556f86f1dc 100644
  /// hub's left edge.
  const HUB_TITLE_END: f32 = 190.0;
  const HUB_LINE_END: f32 = 292.0;
-@@ -1218,14 +1218,14 @@ pub fn aux_mouse_phase(pressed: bool, owned: bool, touched: bool) -> Option<Touc
+@@ -1222,14 +1222,14 @@ pub fn aux_mouse_phase(pressed: bool, owned: bool, touched: bool) -> Option<Touc
  }
  
  const COLOR_SWATCHES: [(u32, &str); 8] = [
--    (0xFF1E1B2E, "Obsidian"),
--    (0xFF9A7BFF, "Violet"),
--    (0xFFD0BCFF, "Lavender"),
--    (0xFF38BDF8, "Cyan"),
--    (0xFF34D399, "Emerald"),
--    (0xFFFBBF24, "Amber"),
--    (0xFFF87171, "Crimson"),
--    (0xFFF4EFFA, "Snow"),
-+    (0xFF1E1B2E, "黑曜石"),
-+    (0xFF9A7BFF, "紫罗兰"),
-+    (0xFFD0BCFF, "薰衣草"),
-+    (0xFF38BDF8, "青色"),
-+    (0xFF34D399, "翡翠"),
-+    (0xFFFBBF24, "琥珀"),
-+    (0xFFF87171, "绯红"),
-+    (0xFFF4EFFA, "雪白"),
+-    (argb(0xFF1E1B2E), "Obsidian"),
+-    (argb(0xFF9A7BFF), "Violet"),
+-    (argb(0xFFD0BCFF), "Lavender"),
+-    (argb(0xFF38BDF8), "Cyan"),
+-    (argb(0xFF34D399), "Emerald"),
+-    (argb(0xFFFBBF24), "Amber"),
+-    (argb(0xFFF87171), "Crimson"),
+-    (argb(0xFFF4EFFA), "Snow"),
++    (argb(0xFF1E1B2E), "黑曜石"),
++    (argb(0xFF9A7BFF), "紫罗兰"),
++    (argb(0xFFD0BCFF), "薰衣草"),
++    (argb(0xFF38BDF8), "青色"),
++    (argb(0xFF34D399), "翡翠"),
++    (argb(0xFFFBBF24), "琥珀"),
++    (argb(0xFFF87171), "绯红"),
++    (argb(0xFFF4EFFA), "雪白"),
  ];
  
  const KB_ROWS: &[&[(&str, &str, f32)]] = &[
