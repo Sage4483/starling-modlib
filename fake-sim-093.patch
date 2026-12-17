@@ -109,7 +109,68 @@ diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/l
      let tag = player_tag_with_context(guest, items, encode_context);
      back_up_unreadable_player(&file);
      match write_dat(&file, tag) {
-@@ -520,7 +562,7 @@
+@@ -507,6 +549,60 @@
+     }
+ }
+ 
++/// A fake player's record: the whole player compound plus the mod's own state string, written to
++/// `playerbot/<uuid>.dat`. Nothing is written when the bytes would be the ones already there, so
++/// a mod polling the record every few ticks costs no disk writes while nothing changes.
++/// Returns whether the record on the disk is current.
++pub fn save_bot_state(
++    save: &crate::save::SaveDir,
++    guest: &Guest,
++    world: &Path,
++    items: &crate::items::Items,
++    encode_context: CodecContext<'_>,
++    extra: &str,
++) -> bool {
++    let mut tag = player_tag_with_context(guest, items, encode_context);
++    if let Tag::Compound(map) = &mut tag {
++        map.insert("starling_mod".into(), Tag::String(extra.into()));
++    }
++    let digest = record_digest(&tag);
++    if save.bot_state_unchanged(guest.uuid, digest) {
++        return true;
++    }
++    let file = bot_path(world, guest.uuid);
++    back_up_unreadable_player(&file);
++    match write_dat(&file, tag) {
++        Ok(()) => {
++            save.note_bot_state(guest.uuid, digest);
++            true
++        }
++        Err(e) => {
++            log::warn!("Sunrise: {} is not saved: {e}", file.display());
++            false
++        }
++    }
++}
++
++/// A digest of the bytes a player record's file would hold: the same record digests the same,
++/// a changed one does not. Only compared within one run, so a map's iteration order is stable.
++fn record_digest(tag: &Tag) -> u64 {
++    use std::hash::{Hash, Hasher};
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    match sunrise_core::nbt::write_named(
++        &sunrise_core::nbt::NamedTag {
++            name: "".into(),
++            tag: tag.clone(),
++        },
++        sunrise_core::nbt::Limits::saved(),
++    ) {
++        Ok(bytes) => bytes.hash(&mut hasher),
++        // A tree too deep to write cannot be saved anyway; digest its shape so the
++        // caller fails on the write, not on a missing digest.
++        Err(_) => format!("{tag:?}").hash(&mut hasher),
++    }
++    hasher.finish()
++}
++
+ /// [`save`], synced to the disk and saying whether the file was written: a hand-over's commit
+ /// point (`player-confirm`) answers only once it is.
+ pub fn save_now(guest: &Guest, world: &Path, items: &crate::items::Items) -> Result<(), String> {
+@@ -520,7 +616,7 @@
      items: &crate::items::Items,
      encode_context: CodecContext<'_>,
  ) -> Result<(), String> {
@@ -118,7 +179,7 @@ diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/l
      let tag = player_tag_with_context(guest, items, encode_context);
      back_up_unreadable_player(&file);
      crate::save::write_dat_durable(&file, tag)
-@@ -579,7 +621,7 @@
+@@ -579,7 +675,7 @@
          items: &crate::items::Items,
          encode_context: CodecContext<'_>,
      ) {
@@ -127,13 +188,74 @@ diff --git a/crates/sunrise-sim/src/lan/playerdata.rs b/crates/sunrise-sim/src/l
          let tag = player_tag_with_context(guest, items, encode_context);
          let snapshot = Snapshot {
              uuid: guest.uuid,
+diff --git a/crates/sunrise-sim/src/save/dir.rs b/crates/sunrise-sim/src/save/dir.rs
+--- a/crates/sunrise-sim/src/save/dir.rs
++++ b/crates/sunrise-sim/src/save/dir.rs
+@@ -37,6 +37,9 @@
+     /// The Overworld's old-world blending cache, read when a save is requested
+     /// (installed where `SavedOldWorld` is made for this same folder).
+     blending_lookup: OnceLock<BlendingLookup>,
++    /// The digest of each fake player's last written record, so a save that would write the
++    /// same bytes again (`playerbot/<uuid>.dat`) is skipped instead.
++    pub(super) bot_digests: Mutex<HashMap<u128, u64>>,
+ }
+ 
+ impl SaveDir {
+@@ -238,6 +241,7 @@
+             lod_decoded: Default::default(),
+             datafix_context: OnceLock::new(),
+             blending_lookup: OnceLock::new(),
++            bot_digests: Mutex::new(HashMap::new()),
+         }
+     }
+     /// Share the world's record diagnostic sink across its levels, before any writes.
+@@ -357,6 +361,19 @@
+     /// (`saves/<folder>`), read fresh from disk every time a world is opened. Two worlds
+     /// therefore never share fake players, even when both hold a fake named alike on the same
+     /// account uuid.
++    /// Whether the fake player's record with this digest is the one already on the disk:
++    /// a save that changes nothing writes nothing.
++    pub fn bot_state_unchanged(&self, uuid: u128, digest: u64) -> bool {
++        self.bot_digests
++            .lock()
++            .is_ok_and(|map| map.get(&uuid) == Some(&digest))
++    }
++    /// Remember the digest of the record just written for the fake player.
++    pub fn note_bot_state(&self, uuid: u128, digest: u64) {
++        if let Ok(mut map) = self.bot_digests.lock() {
++            map.insert(uuid, digest);
++        }
++    }
+     pub fn load_bot_inventories(&self) -> Tag {
+         read_saved_data(&self.root, "starling_bots")
+             .unwrap_or_else(|| Tag::Compound(Default::default()))
 diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 --- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
 +++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
-@@ -1014,15 +1014,17 @@
-                 sunrise_core::nbt::Tag::String(extra.into()),
-             );
+@@ -994,35 +994,29 @@
+             return false;
          }
+         let uuid = player.fields().uuid;
+-        let mut tag = {
+-            let Some(lan) = self.server.lan.as_ref() else {
+-                return false;
+-            };
+-            let Some(guest) = lan
+-                .hub
+-                .guests
+-                .iter()
+-                .find(|g| g.is_fake() && g.uuid == uuid)
+-            else {
+-                return false;
+-            };
+-            sunrise_sim::lan::playerdata::player_tag(guest, self.items())
+-        };
+-        if let sunrise_core::nbt::Tag::Compound(map) = &mut tag {
+-            map.insert(
+-                "starling_mod".into(),
+-                sunrise_core::nbt::Tag::String(extra.into()),
+-            );
+-        }
 -        let key = format!("{uuid:032x}");
 -        let mut data = self.server.save.0.load_bot_inventories();
 -        if !matches!(data, sunrise_core::nbt::Tag::Compound(_)) {
@@ -144,20 +266,32 @@ diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/
 -        }
 -        self.server.save.0.save_bot_inventories(data)
 +        // One file per fake (`playerbot/<uuid>.dat`), the same shape as `players/data`:
-+        // backing up, hand-editing or deleting one bot touches nothing else.
-+        let file =
-+            sunrise_sim::lan::playerdata::bot_path(&self.server.world_root, uuid);
-+        match sunrise_sim::save::write_dat(&file, tag) {
-+            Ok(()) => true,
-+            Err(e) => {
-+                log::warn!("Sunrise: {} is not saved: {e}", file.display());
-+                false
-+            }
-+        }
++        // backing up, hand-editing or deleting one bot touches nothing else. A record whose
++        // bytes did not change writes nothing, so polling it every few ticks is free.
++        let Some(lan) = self.server.lan.as_ref() else {
++            return false;
++        };
++        let Some(guest) = lan
++            .hub
++            .guests
++            .iter()
++            .find(|g| g.is_fake() && g.uuid == uuid)
++        else {
++            return false;
++        };
++        let encode_context = self.attachment_codec_context();
++        sunrise_sim::lan::playerdata::save_bot_state(
++            &self.server.save.0,
++            guest,
++            &self.server.world_root,
++            self.items(),
++            encode_context.as_ref(),
++            extra,
++        )
      }
      /// Restore the whole record [`Self::player_save_bot_state`] stored — the body goes where it
      /// stood, with the health, food, mode, effects and items it had — and hand back the mod's
-@@ -1033,8 +1035,21 @@
+@@ -1033,8 +1027,21 @@
              return None;
          }
          let uuid = player.fields().uuid;
@@ -181,6 +315,95 @@ diff --git a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs b/
          let mut level = sunrise_sim::save::Level::default();
          level.read_player(&tag);
          let extra = match tag.get("starling_mod") {
+diff --git a/crates/sunrise-gameplay/src/game/network/lan/advancement_records.rs b/crates/sunrise-gameplay/src/game/network/lan/advancement_records.rs
+--- a/crates/sunrise-gameplay/src/game/network/lan/advancement_records.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan/advancement_records.rs
+@@ -1,6 +1,23 @@
+ use super::*;
+ 
+ impl crate::game::ServerGame<'_> {
++    /// The `advancements`/`stats` file of a guest: `players/<dir>` for a real player,
++    /// `playerbot/<dir>` for a fake. A fake's name usually resolves to a real account's uuid, so
++    /// writing its records under `players` would replace that player's own files.
++    pub(in crate::game::server_side) fn guest_json(
++        &self,
++        guest: &sunrise_sim::lan::guest::Guest,
++        dir: &str,
++        uuid: [i32; 4],
++    ) -> std::path::PathBuf {
++        let root = if guest.is_fake() { "playerbot" } else { "players" };
++        sunrise_gameplay_common::stats::player_json_under(
++            &self.server.world_root,
++            root,
++            dir,
++            uuid,
++        )
++    }
+     /// `PlayerAdvancements.save`: the existing network player's advancement file.
+     pub(in crate::game::server_side) fn save_guest_advancements(
+         &self,
+@@ -18,11 +35,7 @@
+         let Some(uuid) = self.records_uuid(host, guest.uuid) else {
+             return;
+         };
+-        let path = sunrise_gameplay_common::stats::player_json(
+-            &self.server.world_root,
+-            "advancements",
+-            uuid,
+-        );
++        let path = self.guest_json(guest, "advancements", uuid);
+         let json = guest
+             .advancements
+             .to_json(&self.common.adv.tree, sunrise_world::DATA_VERSION);
+@@ -45,12 +58,7 @@
+         };
+         self.save_guest_advancements(host, guest);
+         if let Some(play) = host.play.get(&guest.conn) {
+-            play.stats
+-                .write(&sunrise_gameplay_common::stats::player_json(
+-                    &self.server.world_root,
+-                    "stats",
+-                    uuid,
+-                ));
++            play.stats.write(&self.guest_json(guest, "stats", uuid));
+         }
+     }
+ }
+diff --git a/crates/sunrise-gameplay/src/game/network/lan/mod.rs b/crates/sunrise-gameplay/src/game/network/lan/mod.rs
+--- a/crates/sunrise-gameplay/src/game/network/lan/mod.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan/mod.rs
+@@ -753,12 +753,7 @@
+                 continue;
+             };
+             if let Some(play) = host.play.get(&guest.conn) {
+-                play.stats
+-                    .write(&sunrise_gameplay_common::stats::player_json(
+-                        &self.server.world_root,
+-                        "stats",
+-                        uuid,
+-                    ));
++                play.stats.write(&self.guest_json(guest, "stats", uuid));
+             }
+         }
+     }
+diff --git a/crates/sunrise-gameplay-common/src/stats.rs b/crates/sunrise-gameplay-common/src/stats.rs
+--- a/crates/sunrise-gameplay-common/src/stats.rs
++++ b/crates/sunrise-gameplay-common/src/stats.rs
+@@ -299,8 +299,13 @@
+ }
+ /// `players/<dir>/<uuid>.json` of a world (advancements, stats).
+ pub fn player_json(world: &Path, dir: &str, uuid: [i32; 4]) -> PathBuf {
++    player_json_under(world, "players", dir, uuid)
++}
++/// `<root>/<dir>/<uuid>.json` of a world: `players` for a real player, `playerbot` for a fake,
++/// whose records must never land on a real account's files.
++pub fn player_json_under(world: &Path, root: &str, dir: &str, uuid: [i32; 4]) -> PathBuf {
+     let text = uuid_text(uuid);
+-    world.join("players").join(dir).join(format!("{text}.json"))
++    world.join(root).join(dir).join(format!("{text}.json"))
+ }
+ /// `FileUtil.isValidPathSegment`: not `.` or `..`, and only the characters
+ /// `[-._a-z0-9]`. A player name with a capital letter in it is refused like any
 diff --git a/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs b/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs
 --- a/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs
 +++ b/crates/sunrise-client/src/cut_layout/game/modding/native_entity_refs.rs
