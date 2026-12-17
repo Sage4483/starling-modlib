@@ -1,0 +1,156 @@
+name: build-zh-093
+# Starling 0.9.3 with the Chinese translation only: no mods, no gameplay patches.
+#
+# Four translation patches from this repo (language packs, the touch controls and launcher pages
+# for 0.9.3, and the strings 0.9.3 added), plus two fixes the phone build needs: the official
+# Mojang sources (piston-meta, resources.download.minecraft.net) are unreachable from a phone in
+# China, so `crates/starling-account/src/files.rs` fetches from the BMCLAPI mirror first and keeps
+# Mojang's address beside each item as the fallback; the 38 MB OpenJDK 25 for Android, which the
+# first start would otherwise pull from GitHub, is carried in the APK's assets and unpacked instead
+# (`bundle-java-mirror-092.patch`); and the tree is an exported tarball, so `build_apk.py` finds no
+# HEAD to name the build with (`mods-built-091.patch` keeps the one passed in). That build is
+# v0.9.3's own commit, the one the store has mod libraries for (`mods-e8f7d152…`): nothing about
+# the build is changed, so Compile and the official sources keep working.
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: checkout-own
+        uses: actions/checkout@v4
+      - name: swap
+        run: |
+          set -e
+          where=/mnt
+          size=10G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+      - name: prep
+        run: |
+          set -ex
+          test -f kit091.zip || (echo "MISSING kit091.zip in repo root"; exit 1)
+          rm -rf /tmp/kit && mkdir -p /tmp/kit
+          unzip -o kit091.zip -d /tmp/kit "starling.keystore"
+          ls -l /tmp/kit
+          curl -L -o /tmp/src.tar.gz "https://codeload.github.com/starling-client/starling/tar.gz/refs/tags/v0.9.3"
+          tar xzf /tmp/src.tar.gz
+          mv starling-0.9.3 starling
+          cd starling
+          git init -q .
+          git apply --verbose "$GITHUB_WORKSPACE/hanhua-091.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/hanhua-ui-093.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/hanhua-launcher-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/bundle-java-mirror-092.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/hanhua-text-093.patch"
+          # 编译源：源码树是导出的 tarball（git init 后没有提交），build_apk 取不到 HEAD，
+          # 库就成了 `local`，store 没有 `mods-local` 的索引 —— 官方的模组编译源用不了。
+          # 这个补丁把 env 改成 setdefault，让下面传进来的 0.9.3 提交号留住。
+          git apply --verbose "$GITHUB_WORKSPACE/mods-built-091.patch"
+          # 汉化：主题字体没有中文字形，四款 Geist 换成 Noto Sans SC
+          fonts=crates/sunrise-theme/fonts
+          cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf $fonts/Geist-Regular.ttf
+          cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf $fonts/Geist-Medium.ttf
+          cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Bold.otf    $fonts/Geist-SemiBold.ttf
+          cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf $fonts/GeistMono-Regular.ttf
+          cp "$GITHUB_WORKSPACE"/hanhua/fonts/OFL-NotoSansCJK.txt    $fonts/OFL-NotoSansSC.txt
+          for f in Geist-Regular Geist-Medium Geist-SemiBold GeistMono-Regular; do
+            size=$(stat -c %s $fonts/$f.ttf)
+            echo "$f.ttf $size bytes"
+            test "$size" -gt 3000000 || (echo "font swap did not take: $f.ttf is still the Latin-only file"; exit 1)
+          done
+          # 内置 Java 运行时：首次启动解包，不去 GitHub 下 38 MB
+          mkdir -p packaging/android/jre
+          curl -sSL --retry 3 -o packaging/android/jre/jre25-android-arm64.tar.xz \
+            "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre25/jre25-android-arm64.tar.xz"
+          echo "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37  packaging/android/jre/jre25-android-arm64.tar.xz" | sha256sum -c -
+          # 断言补丁真的落到了源码里
+          grep -q 'bmclapi2.bangbang93.com' crates/starling-account/src/files.rs
+          grep -q 'fn mirrored' crates/starling-account/src/files.rs
+          grep -q 'fn archive_is' crates/starling-account/src/java.rs
+          grep -q 'fn put_java_runtime' crates/sunrise-client/src/preparer.rs
+          grep -q 'put_java_runtime(&home)' crates/sunrise-client/src/preparer.rs
+          grep -q 'jre25-android-arm64.tar.xz' packaging/android/build_apk.py
+          grep -q 'env.setdefault("SUNRISE_ANDROID_BUILD_COMMIT"' packaging/android/build_apk.py
+          grep -q '一个布局最多放' crates/sunrise-client/src/android_control_ui.rs
+          grep -q '原生模组已更新' crates/starling-catalog/src/lib.rs
+          grep -q '正在准备游戏文件' crates/sunrise-client/src/preparer.rs
+          echo "SUNRISE_ANDROID_KEYSTORE=/tmp/kit/starling.keystore" >> $GITHUB_ENV
+          echo "SUNRISE_ANDROID_KEY_ALIAS=starling" >> $GITHUB_ENV
+          echo "SUNRISE_ANDROID_STORE_PASSWORD=starling123" >> $GITHUB_ENV
+          echo "SUNRISE_ANDROID_KEY_PASSWORD=starling123" >> $GITHUB_ENV
+          python3 -c "import json;a=json.load(open('crates/starling-platform/assets/lang/zh_cn.json'));b=json.load(open('crates/sunrise-client/assets/sunrise/lang/zh_cn.json'));print('Starling',len(a),'Sunrise',len(b));assert len(a)==334 and len(b)==578"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: sdk
+        run: |
+          set -e
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
+      - name: rust
+        working-directory: starling
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: starling
+      - name: prepare the mod API as dylibs
+        working-directory: starling
+        run: python3 tools/android_native_sdk.py prepare
+      - name: build
+        working-directory: starling
+        env:
+          RUSTFLAGS: -C prefer-dynamic
+          # v0.9.3 的提交（store 的 mods-<build>/index.json 就是按它建的），库和游戏都要报这个
+          SUNRISE_ANDROID_BUILD_COMMIT: e8f7d1528fd3384287110e52b62f770e0bae0df6
+          SUNRISE_GAME_BUILD_ID: e8f7d1528fd3384287110e52b62f770e0bae0df6
+        run: |
+          set -e
+          java -version
+          rustc -V
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile fast
+          ls -l target/android/*.apk
+      - name: the APK carries what the phone needs
+        working-directory: starling
+        run: |
+          python3 - <<'PY'
+          import glob, json, zipfile
+          apk = glob.glob("target/android/starling-*.apk")[0]
+          print("apk", apk)
+          z = zipfile.ZipFile(apk)
+          names = set(z.namelist())
+          assert "assets/jre25-android-arm64.tar.xz" in names, "the Java runtime is not in the APK"
+          assert z.getinfo("assets/jre25-android-arm64.tar.xz").file_size == 38031580
+          assert "assets/prepare-kit.zip" in names
+          kit = zipfile.ZipFile(__import__("io").BytesIO(z.read("assets/prepare-kit.zip")))
+          m = json.loads(kit.read("exporters/manifest.json"))
+          missing = [c for c in m["classes"] if "exporters/" + c not in kit.namelist()]
+          assert not missing, f"exporters missing: {missing[:3]}"
+          print("exporter classes", len(m["classes"]), "jre bytes", 38031580)
+          # 镜像与词表在哪个库里
+          lib = z.read("lib/arm64-v8a/libsunrise_mod_host.so")
+          for s in [b"bmclapi2.bangbang93.com", "Starling 控制中心".encode(), "资源包".encode()]:
+              print(s[:24], lib.count(s))
+          # 编译源：库要报 0.9.3 的提交，才能对上 store 的 mods-<build> 索引
+          build = b"e8f7d1528fd3384287110e52b62f770e0bae0df6"
+          host = lib.count(build)
+          print("build id in libsunrise_mod_host.so", host)
+          assert host > 0, "the library does not name 0.9.3's build: the store can't serve it"
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-zh-093-jre
+          path: starling/target/android/starling-*.apk
+          if-no-files-found: error
+          retention-days: 30

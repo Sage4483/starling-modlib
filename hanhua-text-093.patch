@@ -1,0 +1,30 @@
+--- a/crates/starling-catalog/src/lib.rs
++++ b/crates/starling-catalog/src/lib.rs
+@@ -378,14 +378,14 @@
+             .and_then(|project| install(&project, false, home, &|_, _| {}));
+         match done {
+             Ok(_) => updated.push(format!("{} {}", p.name, target.version)),
+-            Err(e) => failed.push(format!("{} wasn't updated: {e}", p.name)),
++            Err(e) => failed.push(format!("{} 未能更新：{e}", p.name)),
+         }
+     }
+     let any = !updated.is_empty();
+     let mut lines = Vec::new();
+     if any {
+         lines.push(format!(
+-            "Native mods updated: {}. Compile to play them.",
++            "原生模组已更新：{}。编译后即可游玩。",
+             updated.join(", ")
+         ));
+     }
+--- a/crates/sunrise-client/src/preparer.rs
++++ b/crates/sunrise-client/src/preparer.rs
+@@ -104,7 +104,7 @@
+     // Asked for now, while the game is in front: Android refuses it from the background. Without
+     // it a player who left the app during the minutes this takes on a slow phone came back to a
+     // closed game, to prepare from the start.
+-    let working = crate::accounts::KeepWorking::new("prepare", "Preparing the game files");
++    let working = crate::accounts::KeepWorking::new("prepare", "正在准备游戏文件");
+     let spawned = std::thread::Builder::new()
+         .name("preparer".into())
+         .spawn(move || {
