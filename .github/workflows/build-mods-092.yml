@@ -59,11 +59,12 @@ jobs:
           mv starling-0.9.3 starling
           cd starling
           git init -q .
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-seed.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-ui-092.patch"
-          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-launcher-092.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/jei-zh-091.patch"
-          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-seed.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-built-091.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-launcher-092.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bugfix-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hazard-092.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bullet-rng-092.patch"
@@ -95,7 +96,6 @@ jobs:
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf crates/sunrise-theme/fonts/Geist-Medium.ttf
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Bold.otf crates/sunrise-theme/fonts/Geist-SemiBold.ttf
           cp "$GITHUB_WORKSPACE"/hanhua/fonts/NotoSansSC-Regular.otf crates/sunrise-theme/fonts/GeistMono-Regular.ttf
-          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-built-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-merge-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-tool-091.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mods-parse-091.patch"
