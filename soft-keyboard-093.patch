@@ -1,0 +1,62 @@
+diff --git a/crates/sunrise-mod-vocab/src/host/client_input.rs b/crates/sunrise-mod-vocab/src/host/client_input.rs
+--- a/crates/sunrise-mod-vocab/src/host/client_input.rs
++++ b/crates/sunrise-mod-vocab/src/host/client_input.rs
+@@ -45,6 +45,14 @@
+     /// clipboard unchanged, as vanilla's.
+     fn set_clipboard_text(&self, text: &str) -> bool;
+     /// Side: client.
++    /// 弹出手机的系统软键盘，并把编辑器内容预置成 `text`，`cursor` 用字符数、`max` 为 0 表示
++    /// 不限。键盘上敲的字会以普通的 `CharacterTyped` 事件回到 mod，所以自绘的输入框也不会
++    /// 只能靠物理键盘。没有原生窗口（服务端、无头宿主）时返回 false。
++    fn show_soft_keyboard(&self, text: &str, cursor: i32, max: i32) -> bool;
++    /// Side: client.
++    /// 收起 `show_soft_keyboard` 弹出的系统软键盘。
++    fn hide_soft_keyboard(&self);
++    /// Side: client.
+     /// Opens the link confirmation over whatever screen is open (`ConfirmLinkScreen.confirmLinkNow`).
+     /// Yes hands `uri` to the desktop's browser (`Blaze3D.openUri`); Copy to Clipboard copies it;
+     /// every answer returns to the screen that was open. The player's answer is the consent, so no
+
+diff --git a/crates/sunrise-client-gameplay/src/game/client_side.rs b/crates/sunrise-client-gameplay/src/game/client_side.rs
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -88,6 +88,7 @@
+ #[cfg(feature = "client")]
+ #[path = "interface/clipboard.rs"]
+ pub(in crate::game) mod clipboard;
++pub(in crate::game) mod soft_keyboard;
+ #[cfg(feature = "client")]
+ #[cfg(test)]
+ #[path = "interface/cloud_height_frame_tests.rs"]
+
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs b/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs
+@@ -0,0 +1,26 @@
++//! The phone's own keyboard for a mod's own text field: the Android IME mirror
++//! (`StarlingActivity.showTextMirror`), which Starling's mobile layer already polls and
++//! feeds back as ordinary `CharacterTyped` events.
++use super::*;
++
++impl crate::game::ClientGame<'_> {
++    /// Shows the on-screen keyboard with `text` in its editor. The keys typed there come back
++    /// through `ime_commit`, so a mod's hand-drawn field receives them like any other text.
++    pub(in crate::game) fn show_soft_keyboard(
++        &self,
++        text: &str,
++        _cursor: i32,
++        _max: i32,
++    ) -> bool {
++        if !self.common.native_window() {
++            return false;
++        }
++        crate::game::starling::mobile_controls::mobile_platform::show(text);
++        true
++    }
++
++    /// Puts the on-screen keyboard away.
++    pub(in crate::game) fn hide_soft_keyboard(&self) {
++        crate::game::starling::mobile_controls::mobile_platform::hide();
++    }
++}
