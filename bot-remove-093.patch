@@ -1,0 +1,27 @@
+--- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+@@ -964,17 +964,17 @@
+         let Some(mut host) = self.server.lan.take() else {
+             return false;
+         };
+-        let index = host.hub.guests.iter().position(|g| {
+-            g.is_fake()
+-                && g.uuid == player.fields().uuid
+-                && g.entity_id as u32 == player.fields().entity.id()
+-                && host
+-                    .hub
+-                    .holder_guest(g.uuid, &g.dimension)
+-                    .is_some_and(|owner| owner.conn == g.conn)
+-        });
++        // A fake whose body just died, or whose holder lookup went stale, used
++        // to survive this removal: the record stayed in `guests`, and the next
++        // `fake_player_with_profile` reused that record — and with it the dead
++        // body — so the respawned fake stood there and took no damage.
++        let index = host.hub.guests.iter().position(|g| {
++            g.is_fake()
++                && g.uuid == player.fields().uuid
++                && g.entity_id as u32 == player.fields().entity.id()
++        });
+         let removed = if let Some(index) = index {
+             let guest = host.hub.guests.remove(index);
+             self.cleanup_fake_player(&mut host, &guest);
