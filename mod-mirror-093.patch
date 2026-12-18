@@ -1,0 +1,121 @@
+--- a/crates/sunrise-client-gameplay/src/game/starling/touch/text_mirror.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/touch/text_mirror.rs
+@@ -8,6 +8,8 @@
+ #![cfg_attr(not(target_os = "android"), allow(dead_code))]
+ 
+ use super::super::books::BookScreen;
++use crate::game::client_side::soft_keyboard;
++use sunrise_gameplay_common::game::Screen;
+ use sunrise_client::{
+     clipboard::{FieldId, filter_text},
+     containers::BlockEntity,
+@@ -580,8 +582,52 @@
+         }
+     }
+ 
++    /// An edit from the editor while a mod's own screen is open: the editor holds the mod's text
++    /// field (`show_soft_keyboard`), and the mod hears its characters through the screen hooks.
++    /// The edit arrives whole, so the change from the text the editor was given is turned back
++    /// into what a keyboard would have sent: deleted characters become Backspace presses and
++    /// inserted ones are dispatched as typed characters (`screen_char_typed_pre`).
++    fn mod_mirror_edit(&mut self, text: &str) {
++        let Some(prev) = soft_keyboard::mod_mirror_text() else {
++            return;
++        };
++        if prev == text {
++            return;
++        }
++        let old: Vec<char> = prev.chars().collect();
++        let new: Vec<char> = text.chars().collect();
++        let prefix = old
++            .iter()
++            .zip(new.iter())
++            .take_while(|(a, b)| a == b)
++            .count();
++        let suffix = old[prefix..]
++            .iter()
++            .rev()
++            .zip(new[prefix..].iter().rev())
++            .take_while(|(a, b)| a == b)
++            .count();
++        let removed = old.len().saturating_sub(prefix + suffix);
++        let inserted: String = new[prefix..new.len().saturating_sub(suffix)]
++            .iter()
++            .collect();
++        for _ in 0..removed {
++            if let Some(receiver) = self.observed_input_screen() {
++                let _ = self.screen_key_pressed_on(Some(&receiver), KeyCode::Backspace, false);
++            }
++        }
++        if !inserted.is_empty() {
++            self.screen_chars_dispatch(&inserted, |_, _| false);
++        }
++        soft_keyboard::set_mod_mirror_text(Some(text.to_owned()));
++    }
++
+     /// An edit from the editor: set on the field when it is the field the edit was made on.
+     fn mirror_edit(&mut self, text: &str, cursor: usize, anchor: usize, generation: i32) {
++        if self.client.screen == Screen::Mod && soft_keyboard::mod_mirror_text().is_some() {
++            self.mod_mirror_edit(text);
++            return;
++        }
+         let field = self.mirror_field().map(|f| f.id);
+         if !self.client.touch.mirror.takes(generation, field) {
+             return;
+@@ -598,6 +644,10 @@
+     /// own changes or put away; or NativeActivity's keyboard for a field it cannot read.
+     #[cfg(target_os = "android")]
+     pub(in crate::game) fn android_keyboard(&mut self, keyboard: bool) {
++        if self.client.screen != Screen::Mod && soft_keyboard::mod_mirror_text().is_some() {
++            // A mod screen went away with its keyboard still up: put the editor away.
++            self.hide_soft_keyboard();
++        }
+         for event in crate::android::take_mirror_events() {
+             match event {
+                 crate::android::MirrorEvent::Edit {
+--- a/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/soft_keyboard.rs
+@@ -1,8 +1,25 @@
+ //! 让 mod 自己画的文本框也能弹出手机输入法：走 Starling 现成的文本镜像通道
+-//! （`StarlingActivity.showTextMirror`），在键盘上键入的字以普通 `CharacterTyped`
+-//! 事件回到游戏，mod 手绘的输入框照常收字。桌面端没有软键盘，两个方法都退化为空操作。
++//! （`StarlingActivity.showTextMirror`），键盘是一个隐藏的编辑器，每次改字整段回传
++//! （`MirrorEvent::Edit`）。`game/starling/touch/text_mirror.rs` 把整段回传和上一次
++//! 显示的文本做差，新增的字按 `screen_char_typed_pre` 派发、删掉的字合成 Backspace
++//! 按键，mod 手绘的输入框照常收字。桌面端没有软键盘，两个方法都退化为空操作。
+ use super::*;
+ 
++/// 软键盘编辑器里现在是什么字：mod 屏幕的镜像上一次显示/回传的整段文本。
++static MOD_MIRROR_TEXT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
++
++/// 上一次给 mod 屏幕的软键盘编辑器看的整段文本（没有显示过为 None）。
++pub(in crate::game) fn mod_mirror_text() -> Option<String> {
++    MOD_MIRROR_TEXT
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .clone()
++}
++
++pub(in crate::game) fn set_mod_mirror_text(text: Option<String>) {
++    *MOD_MIRROR_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = text;
++}
++
+ impl crate::game::ClientGame<'_> {
+     /// 显示软键盘并把 `text` 放进它的编辑器。没有本地窗口（服务端或无头宿主）或不在
+     /// 安卓上时返回 false；`cursor` 传负数表示放到末尾，`max` 传 0 表示不限长度。
+@@ -19,6 +36,7 @@
+         let len = text.chars().count() as i32;
+         let cursor = if cursor < 0 { len } else { cursor };
+         let max = if max <= 0 { 256 } else { max };
++        set_mod_mirror_text(Some(text.to_owned()));
+         crate::android::text_mirror(true, text, cursor, cursor, max, 6 << 8, 1);
+         true
+     }
+@@ -36,6 +54,7 @@
+     /// 收起软键盘。
+     #[cfg(target_os = "android")]
+     pub(in crate::game) fn hide_soft_keyboard(&self) {
++        set_mod_mirror_text(None);
+         crate::android::hide_text_mirror();
+     }
+ 

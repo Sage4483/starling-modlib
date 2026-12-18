@@ -1,0 +1,35 @@
+--- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+@@ -243,7 +243,7 @@
+             .hub
+             .guests
+             .iter()
+-            .position(|g| g.uuid == uuid && g.dimension == dimension)
++            .position(|g| g.uuid == uuid && g.dimension == dimension && !g.dead)
+         {
+             let existing = &host.hub.guests[index];
+             if !existing.name.eq_ignore_ascii_case(name) {
+@@ -260,6 +260,23 @@
+                 uuid,
+             ));
+         }
++        // A fake has no one to press respawn: when it dies its record stays in the hub marked
++        // dead. Summoning it again must not reuse that corpse — every damage path (`pvp_victim`,
++        // the mob target scan) reads `dead` and skips it, so the bot would stand there
++        // untouchable. Drop the dead record the way `/player kill` does, then build a fresh body.
++        if let Some(index) = host
++            .hub
++            .guests
++            .iter()
++            .position(|g| g.uuid == uuid && g.dimension == dimension && g.dead)
++        {
++            let Some(mut host) = self.server.lan.take() else {
++                return None;
++            };
++            let guest = host.hub.guests.remove(index);
++            self.cleanup_fake_player(&mut host, &guest);
++            self.server.lan = Some(host);
++        }
+         let id = self.server.next_entity.checked_add(1)?;
+         // The guest record keeps the same 32 bits as its signed carrier, as `Hub::admit` does
+         // for a joining player: IDs from 0x8000_0000 on are as good as any (#6374).

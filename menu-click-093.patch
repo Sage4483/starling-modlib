@@ -1,0 +1,89 @@
+--- a/crates/sunrise-sim/src/lan/menu.rs
++++ b/crates/sunrise-sim/src/lan/menu.rs
+@@ -229,9 +229,11 @@
+                     std::mem::take(native_menu)
+                 }
+             } else {
+-                if keep_empty_slots {
++                // A mod's chest-style menu keeps its stacks readable to a close listener
++                // (`player_container_close` saves them into the bot) until the close finishes.
++                if keep_empty_slots && !(self.slots == Slots::Native && self.mod_type.is_none()) {
+                     *native_menu = vec![None; self.size];
+-                } else {
++                } else if !keep_empty_slots {
+                     native_menu.clear();
+                 }
+                 Vec::new()
+@@ -682,7 +684,14 @@
+             return;
+         }
+         if self == Slots::Native {
+-            if guest.menu.as_ref().and_then(Menu::owned_slots).is_some() {
++            // Owned mod-menu slots keep their storage; a mod's plain chest-style menu
++            // (`open_chest_menu`, no mod type) is backed by the same vector so its clicks
++            // can move stacks in and out of it.
++            if guest
++                .menu
++                .as_ref()
++                .is_some_and(|m| m.owned_slots().is_some() || m.mod_type.is_none())
++            {
+                 guest.native_menu = items;
+             }
+             return;
+--- a/crates/sunrise-sim/src/lan/containers.rs
++++ b/crates/sunrise-sim/src/lan/containers.rs
+@@ -996,7 +996,9 @@
+         }
+         // A native display menu has no default slot moves. The game handles native
+         // listeners and handler-backed slots before entering this click engine.
+-        if open.is_some_and(|m| m.slots == Slots::Native) {
++        // A mod's plain chest-style menu (no mod type) is backed by the guest's native
++        // vector and takes ordinary moves, like the chest it looks like.
++        if open.is_some_and(|m| m.slots == Slots::Native && m.mod_type.is_some()) {
+             self.answer_click(i, p, world, &[]);
+             return None;
+         }
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/packets_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/packets_server.rs
+@@ -360,7 +360,11 @@
+             {
+                 return false;
+             }
+-            if open.slots == Slots::Native && open.owned_slots().is_none() && !guest.spectator() {
++            if open.slots == Slots::Native
++                && open.owned_slots().is_none()
++                && open.mod_type.is_some()
++                && !guest.spectator()
++            {
+                 // Display menus do not move items unless their slots were explicitly backed.
+                 if let Some(applied) = self.place_menu_click(
+                     guest.uuid,
+--- a/crates/sunrise-gameplay/src/game/player_server.rs
++++ b/crates/sunrise-gameplay/src/game/player_server.rs
+@@ -326,6 +326,26 @@
+                 emit(part_id, d.part_geometry(i).1, 0.0);
+             }
+         }
++        // Placed fake players are bodies of this level a player can point at:
++        // without them here the crosshair skips the fake and a right click on
++        // it never reaches `interact_entity` (or any mod's `entity_interact`).
++        if let Some(host) = self.server.lan.as_ref() {
++            let dim = host.hub.config.dimension.clone();
++            for g in host.hub.guests.iter() {
++                if g.is_fake()
++                    && g.placed
++                    && !g.dead
++                    && g.dimension == dim
++                    && g.entity_id > 0
++                {
++                    emit(
++                        g.entity_id as u32,
++                        crate::lan::mob_players::guest_bounds(g),
++                        0.0,
++                    );
++                }
++            }
++        }
+     }
+ 
+     /// Authoritative `AttackRange.getClosestHit` + block reach filter.
