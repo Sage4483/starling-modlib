@@ -1,0 +1,13 @@
+--- a/crates/sunrise-sim/src/mobs/spawn_selection.rs
++++ b/crates/sunrise-sim/src/mobs/spawn_selection.rs
+@@ -1366,7 +1366,9 @@
+     let z = chunk.1 * 16 + random.next_int_bound(16).unwrap_or(0);
+     let top = l.heightmap(Heightmap::WorldSurface, x, z);
+     let min = l.min_y();
+-    let y = min + random.next_int_bound(top - min + 1).unwrap_or(0);
++    // getRandomPosWithin: k = getHeight(...) + 1, then Mth.randomBetweenInclusive(random, l, k)
++    // → [min, top + 1].
++    let y = min + random.next_int_bound(top - min + 2).unwrap_or(0);
+     [x, y, z]
+ }
+ 
