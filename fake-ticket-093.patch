@@ -1,0 +1,12 @@
+--- a/crates/sunrise-gameplay/src/game/game_server.rs
++++ b/crates/sunrise-gameplay/src/game/game_server.rs
+@@ -1272,7 +1272,8 @@
+                     .guests
+                     .iter()
+                     .filter(|g| h.hub.here(g))
+-                    .filter(|g| !g.is_fake()) // fake players hold small forced tickets below
++                    // A placed fake player is a real ServerPlayer: its chunk tickets are the
++                    // same as any player's, so the chunks around it tick and spawn mobs.
+                     .map(|g| (g.ticket_chunk(), g.spectator()))
+                     .collect()
+             });
