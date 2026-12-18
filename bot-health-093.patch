@@ -1,0 +1,19 @@
+--- a/crates/sunrise-sim/src/lan/playerdata.rs
++++ b/crates/sunrise-sim/src/lan/playerdata.rs
+@@ -397,7 +397,15 @@
+     // flag 7, so a player saved mid-glide (#11193) lands gliding; its next
+     // `updateFallFlying` ends the glide if it can't go on.
+     guest.fall_flying = level.fall_flying;
+-    guest.health = level.health;
++    // A fake player is summoned again under the record it was saved with, and
++    // that record can be the one it died with: coming back at zero health would
++    // put a corpse in the world on every spawn. A real player never loads a
++    // zero-health record (it respawns instead), so only a fake is floored here.
++    guest.health = if level.health > 0.0 || !guest.is_fake() {
++        level.health
++    } else {
++        20.0
++    };
+     guest.saved_absorption = Some(level.absorption);
+     guest.food = level.food;
+     guest.saturation = level.saturation;
