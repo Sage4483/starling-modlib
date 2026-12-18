@@ -1,0 +1,27 @@
+--- a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
+@@ -1823,20 +1823,10 @@
+             return;
+         }
+         let mut laps = sunrise_level::spans::laps();
+-        let mut players = self.level_players();
+-        // Fake players (mods' bots) do not anchor natural spawning.
+-        if let Some(h) = self.server.lan.as_ref() {
+-            let fake: Vec<u128> = h
+-                .hub
+-                .guests
+-                .iter()
+-                .filter(|g| g.is_fake())
+-                .map(|g| g.uuid)
+-                .collect();
+-            if !fake.is_empty() {
+-                players.retain(|p| !fake.contains(&p.uuid));
+-            }
+-        }
++        let players = self.level_players();
++        // A placed fake player anchors natural spawning like any other player (Carpet's
++        // fake players are real ServerPlayers): the spawn chunks, mob cap and spawner
++        // scans all see it, so an idle bot keeps a mob farm running.
+         if players.is_empty() {
+             return;
+         }

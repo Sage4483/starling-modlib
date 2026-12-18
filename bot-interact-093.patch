@@ -1,0 +1,29 @@
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
+@@ -957,7 +953,25 @@
+                 let (mn, mx) = (b.min_position(), b.max_position());
+                 ([mn.x, mn.y, mn.z], [mx.x, mx.y, mx.z])
+             });
+-        let centre = match mob_box {
++        // A placed fake player is a body of this level but not a mob row: aim at its
++        // bounds as the packet's clicked entity, or the lookup below would miss it and
++        // the right-click would end before the mod hooks or the entity's own use hear it.
++        let fake_box = self
++            .server
++            .lan
++            .as_ref()
++            .and_then(|host| {
++                let g = host.hub.guests.iter().find(|g| {
++                    g.is_fake()
++                        && g.placed
++                        && g.entity_id == id
++                        && g.dimension == host.hub.config.dimension
++                })?;
++                let b = g.bounds();
++                let (mn, mx) = (b.min_position(), b.max_position());
++                Some(([mn.x, mn.y, mn.z], [mx.x, mx.y, mx.z]))
++            });
++        let centre = match mob_box.or(fake_box) {
+             Some((lo, hi)) => visible_aim_point(eye, lo, hi, |p| self.block_between(eye, p)),
+             None if self.server_object_target(id).is_some() => object()?,
+             // A dragon part or an end crystal (game/mobs/dragon.rs).

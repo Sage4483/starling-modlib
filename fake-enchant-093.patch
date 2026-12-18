@@ -1,0 +1,14 @@
+--- a/crates/sunrise-gameplay/src/game/entities/player_equip_server.rs
++++ b/crates/sunrise-gameplay/src/game/entities/player_equip_server.rs
+@@ -12,6 +12,11 @@
+             let _ = player.clamp_health_to_max();
+         }
+         self.apply_enchantment_attributes();
++        // Equipment changed: EnchantmentHelper protection (Protection, Feather
++        // Falling, ...) is cached on the player's status and only refreshed by
++        // effect passes or damage. A guest's gear swap goes through here, so
++        // refresh it now or the armor enchantments stay stale for fake players.
++        self.apply_effect_status();
+     }
+ }
+ 
