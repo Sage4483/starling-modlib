@@ -1,0 +1,135 @@
+--- a/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_server_server.rs
+@@ -289,27 +289,16 @@
+         // here a fake's id is simply not an entity, and every mod read and write on it — its
+         // rotation, its actions, a right click on its body — finds nothing. A guest's row is a
+         // player-family row whose source is its connection, as a joining player's is.
+-        let journal = self.common.resident_entities.table.borrow().producer();
+-        let owner = sunrise_sim::join_seq::residency::Owner {
+-            dimension: self.common.dim.key(),
+-            kind: sunrise_sim::join_seq::residency::Kind::Player,
+-        };
++        // `GuestList::push` binds it from `guest.dimension` itself. Do not bind it here with
++        // the active level's dimension: a fake restored in another (parked) dimension would
++        // then keep coordinates from that dimension under the active dimension's residency,
++        // falling out of the world when its saved Y is outside the active dimension's range.
+         let host = self.server.lan.as_mut()?;
+         let conn = host.hub.lan.shared.next_id()?;
+         let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
+         guest.dimension = dimension;
+         guest.properties = profile;
+         host.hub.guests.push(guest);
+-        let index = host.hub.guests.len() - 1;
+-        host.hub.guests.update(index, |g| {
+-            g.residency.bind(
+-                &journal,
+-                owner,
+-                id,
+-                sunrise_sim::join_seq::residency::Source::Guest(conn),
+-                None,
+-            );
+-        });
+         // Its list entry reaches everyone here, and with it the profile's skin and cape, and its
+         // body enters the level's tracking: a fake never logs in, so nothing else would do either.
+         host.hub.place_fake(uuid);
+@@ -1117,6 +1106,56 @@
+         });
+         extra
+     }
++    /// Restore the whole record [`Self::player_save_bot_state`] stored, including the
++    /// dimension and position saved in it, onto a fake body just created at the right level.
++    /// Unlike [`Self::player_load_bot_state`] (summoning a fresh fake next to the command
++    /// source), this is for bringing back a bot that was online when the world closed: its
++    /// saved `Dimension` and `Pos` win, and the residency row follows the dimension change.
++    pub fn player_restore_bot_state(&mut self, player: PlayerRef) -> Option<String> {
++        if self.common.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
++            return None;
++        }
++        let uuid = player.fields().uuid;
++        let file =
++            sunrise_sim::lan::playerdata::bot_path(&self.server.world_root, uuid);
++        let tag = sunrise_sim::save::read_dat(&file)
++            .or_else(|| sunrise_sim::save::read_dat(&file.with_extension("dat_old")))
++            .or_else(|| {
++                let key = format!("{uuid:032x}");
++                self.server
++                    .save
++                    .0
++                    .load_bot_inventories()
++                    .get(key.as_str())
++                    .cloned()
++            })?;
++        let mut level = sunrise_sim::save::Level::default();
++        level.read_player(&tag);
++        let extra = match tag.get("starling_mod") {
++            Some(sunrise_core::nbt::Tag::String(s)) => Some(s.to_string_lossy()),
++            _ => None,
++        };
++        let saved_dimension = level.dimension.clone();
++        let Some(lan) = self.server.lan.as_mut() else {
++            return None;
++        };
++        let index = lan
++            .hub
++            .guests
++            .iter()
++            .position(|g| g.is_fake() && g.uuid == uuid)?;
++        let mut previous_dimension = String::new();
++        lan.hub.guests.update(index, |guest| {
++            previous_dimension.clone_from(&guest.dimension);
++            sunrise_sim::lan::playerdata::apply_loaded(guest, &level);
++            // apply_loaded sets the dimension from the player tag; keep the body's
++            // previous dimension only for a legacy record with no Dimension at all.
++            if saved_dimension.is_empty() {
++                guest.dimension.clone_from(&previous_dimension);
++            }
++        });
++        extra
++    }
+     /// `ServerPlayer.getRespawnConfig`: the player's respawn point as the
+     /// game keeps it (the guest's record, or the acting player's in place),
+     /// `Some(None)` when they have none. None for a stale or unavailable
+--- a/crates/sunrise-mod-vocab/src/host/player_fakes.rs
++++ b/crates/sunrise-mod-vocab/src/host/player_fakes.rs
+@@ -29,6 +29,13 @@
+     /// kept). Returns the mod's state string saved with it, when there was a record.
+     fn player_load_bot_state(&mut self, player: PlayerRef) -> Option<String>;
+     /// Side: server.
++    /// Restore the whole record `player_save_bot_state` stored for a fake coming back after
++    /// a world reload: unlike `player_load_bot_state`, the saved `Dimension` and `Pos` are
++    /// applied too, so the fake returns to the dimension and coordinates it was in when the
++    /// world was closed (its residency row follows the dimension change). Returns the saved
++    /// mod state string, when there was a record.
++    fn player_restore_bot_state(&mut self, player: PlayerRef) -> Option<String>;
++    /// Side: server.
+     /// A fake player acts as a player does, through the game's own path for the action
+     /// (`ServerGamePacketListenerImpl.handleUseItemOn` / `handleUseItem` / `handleInteract`'s
+     /// ATTACK, and `ServerPlayerGameMode.destroyBlock`), as its packet would run it: reach,
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -1129,7 +1129,10 @@
+                     signs: self.client.settings.sunrise.cache_signs,
+                     decorated_pots: self.client.settings.sunrise.cache_decorated_pots,
+                     bells: self.client.settings.sunrise.cache_bells,
+-                    chests: self.client.settings.sunrise.cache_chests,
++                    // Chests stay on the per-frame path. The static chest cache can
++                    // drop/re-add a chest while its section cache or lid animation is
++                    // refreshed, which shows up on device as the chest blinking.
++                    chests: false,
+                     banners: self.client.settings.sunrise.cache_banners,
+                     copper_golem_statues: self.client.settings.sunrise.cache_copper_golem_statues,
+                 };
+--- a/crates/sunrise-client-render/src/block_entity_render.rs
++++ b/crates/sunrise-client-render/src/block_entity_render.rs
+@@ -1835,7 +1835,10 @@
+         let Some(visible) = scene.dynamic_visible else {
+             return true;
+         };
+-        if matches!(kind, Kind::EndGateway { .. }) {
++        if matches!(kind, Kind::EndGateway { .. } | Kind::Chest { .. }) {
++            // Chests are never static-cached (see the client's CacheOptions), so
++            // this callback is their culling path; skip occlusion queries here or
++            // the async result can blink the chest in and out behind cover.
+             return true;
+         }
+         // A pack model may extend outside the vanilla envelope. Keep that
