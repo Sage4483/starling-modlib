@@ -1,0 +1,30 @@
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/packets_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/packets_server.rs
+@@ -657,7 +657,7 @@
+                     // creative or restricted START leaves it alone, its mining record included.
+                     let previous = self.server.lan.as_ref().and_then(|host| {
+                         let play = host.play.get(&conn)?;
+-                        Some((play.digging, play.destroy_pos))
++                        Some((play.digging, play.destroy_pos, play.dig_start))
+                     });
+                     enum StartDig {
+                         Creative,
+@@ -731,7 +731,7 @@
+                             let _ = self.as_guest_at(gi, conn, |g| {
+                                 let _ = g.break_block(pos);
+                             });
+-                            let (digging, destroy_pos) = previous.unwrap_or_default();
++                            let (digging, destroy_pos, dig_start) = previous.unwrap_or_default();
+                             // Outside the turn the guest's mining is `play.mining` (a turn
+                             // swaps it into `common.mining` and back).
+                             if let Some(host) = self.server.lan.as_mut()
+@@ -739,6 +739,9 @@
+                             {
+                                 (play.digging, play.mining, play.destroy_pos) =
+                                     (digging, earlier, destroy_pos);
++                                // The instant START reset dig_start above; a restored
++                                // destroyPos keeps the clock of the dig it names (#4124).
++                                play.dig_start = dig_start;
+                             }
+                         } else {
+                             if let Some(host) = self.server.lan.as_mut()
