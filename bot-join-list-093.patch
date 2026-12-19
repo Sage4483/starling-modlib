@@ -1,0 +1,20 @@
+--- a/crates/sunrise-sim/src/lan/hub.rs
++++ b/crates/sunrise-sim/src/lan/hub.rs
+@@ -1850,7 +1850,7 @@
+         for o in self
+             .guests
+             .iter()
+-            .filter(|o| o.conn != conn && o.placed && o.participates_online())
++            .filter(|o| o.conn != conn && o.placed && (o.participates_online() || o.is_fake()))
+         {
+             if !self.sees(permission, o.uuid) {
+                 hidden.push(o.uuid);
+@@ -1993,7 +1993,7 @@
+             .filter(|o| {
+                 o.conn != conn
+                     && o.placed
+-                    && o.participates_online()
++                    && (o.participates_online() || o.is_fake())
+                     && self.sees(permission, o.uuid)
+             })
+             .map(|o| {
