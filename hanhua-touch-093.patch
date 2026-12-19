@@ -1,0 +1,346 @@
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -257,40 +257,40 @@
+ 
+     pub(crate) fn caption(self) -> &'static str {
+         match self {
+-            Opt::AndroidInputSelection => "Input device",
+-            Opt::TouchMode => "Control scheme",
+-            Opt::TouchCrosshairGestures => "Touch gestures",
+-            Opt::TouchControlHub => "Control hub button",
+-            Opt::TouchUiVibration => "UI vibration",
+-            Opt::TouchGameVibration => "Gameplay vibration",
+-            Opt::TouchAttackButtonLook => "Look while interacting",
+-            Opt::TouchMouseSensitivity => "Virtual mouse sensitivity",
+-            Opt::TouchAnalog => "360-degree movement",
+-            Opt::TouchCircleSize => "Touch circle size",
+-            Opt::TouchAttackSide => "Attack indicator side",
+-            Opt::TouchHorizontalMargin => "HUD margins: left / right",
+-            Opt::TouchVerticalMargin => "HUD margins: top / bottom",
+-            Opt::TouchSensitivity => "Touch sensitivity",
+-            Opt::TouchSensitivityHorizontal => "Horizontal sensitivity",
+-            Opt::TouchSensitivityVertical => "Vertical sensitivity",
+-            Opt::TouchMouseButton => "Virtual Mouse Button",
+-            Opt::TouchKeyboardButton => "Keyboard Button",
+-            Opt::TouchOffhand => "Swap hands button",
+-            Opt::TouchShield => "Raise shield with",
+-            Opt::TouchButtonScale => "Control button size",
+-            Opt::TouchInteract => "Interact button",
+-            Opt::TouchLeftHand => "Left handed",
+-            Opt::TouchSprintButton => "Sprint button",
+-            Opt::TouchSprintToggle => "Toggle sprint button",
+-            Opt::TouchInventoryControls => "Controls in inventory",
+-            Opt::TouchDynamicJoystick => "Dynamic joystick",
+-            Opt::TouchDynamicAreaX => "Dynamic joystick width",
+-            Opt::TouchDynamicAreaY => "Dynamic joystick height",
+-            Opt::AndroidGyroscope => "Gyroscope aiming",
+-            Opt::AndroidGyroSensitivity => "Gyroscope sensitivity",
+-            Opt::TouchSwapJumpSneak => "Swap jump / sneak",
+-            Opt::TouchAutoSprint => "Auto Sprint",
+-            Opt::TouchAvoidCutout => "Avoid camera cutout",
++            Opt::AndroidInputSelection => "输入设备",
++            Opt::TouchMode => "触控方案",
++            Opt::TouchCrosshairGestures => "触屏手势",
++            Opt::TouchControlHub => "控制中心按钮",
++            Opt::TouchUiVibration => "界面振动",
++            Opt::TouchGameVibration => "玩法振动",
++            Opt::TouchAttackButtonLook => "交互时转动视角",
++            Opt::TouchMouseSensitivity => "虚拟鼠标灵敏度",
++            Opt::TouchAnalog => "全向移动",
++            Opt::TouchCircleSize => "触控圆大小",
++            Opt::TouchAttackSide => "攻击指示器位置",
++            Opt::TouchHorizontalMargin => "HUD 边距：左 / 右",
++            Opt::TouchVerticalMargin => "HUD 边距：上 / 下",
++            Opt::TouchSensitivity => "触屏灵敏度",
++            Opt::TouchSensitivityHorizontal => "水平灵敏度",
++            Opt::TouchSensitivityVertical => "垂直灵敏度",
++            Opt::TouchMouseButton => "虚拟鼠标按钮",
++            Opt::TouchKeyboardButton => "键盘按钮",
++            Opt::TouchOffhand => "交换双手按钮",
++            Opt::TouchShield => "举盾方式",
++            Opt::TouchButtonScale => "控制按钮大小",
++            Opt::TouchInteract => "交互按钮",
++            Opt::TouchLeftHand => "左手模式",
++            Opt::TouchSprintButton => "疾跑按钮",
++            Opt::TouchSprintToggle => "锁定疾跑按钮",
++            Opt::TouchInventoryControls => "背包内移动控制",
++            Opt::TouchDynamicJoystick => "动态摇杆",
++            Opt::TouchDynamicAreaX => "动态摇杆宽度",
++            Opt::TouchDynamicAreaY => "动态摇杆高度",
++            Opt::AndroidGyroscope => "陀螺仪瞄准",
++            Opt::AndroidGyroSensitivity => "陀螺仪灵敏度",
++            Opt::TouchSwapJumpSneak => "交换跳跃 / 潜行",
++            Opt::TouchAutoSprint => "自动疾跑",
++            Opt::TouchAvoidCutout => "避开镜头开孔",
+             Opt::ServerStick => "sunrise.options.server_stick",
+             Opt::StickPrompt => "sunrise.options.stick_prompt",
+             Opt::PadVibration => "sunrise.options.pad_vibration",
+@@ -600,15 +600,15 @@
+                                     | crate::android_controls::Mode::Tap
+                             ) || *split == s.touch.split_controls)
+                     })
+-                    .map_or("Joystick & aim crosshair", |(_, _, label)| *label)
++                    .map_or("摇杆瞄准", |(_, _, label)| *label)
+                     .to_owned(),
+             ),
+             Opt::TouchCircleSize => Some(format!("{} px", s.touch.circle_size.round())),
+             Opt::TouchAttackSide => Some(
+                 if s.touch.attack_indicator_left {
+-                    "Left"
++                    "左"
+                 } else {
+-                    "Right"
++                    "右"
+                 }
+                 .into(),
+             ),
+@@ -616,7 +616,7 @@
+                 Some(format!("{:.1}%", s.touch.horizontal_margin * 100.0))
+             }
+             Opt::TouchVerticalMargin => Some(format!("{:.1}%", s.touch.vertical_margin * 100.0)),
+-            Opt::AndroidGyroscope => Some(if s.touch.gyroscope { "ON" } else { "OFF" }.into()),
++            Opt::AndroidGyroscope => Some(if s.touch.gyroscope { "开" } else { "关" }.into()),
+             Opt::AndroidGyroSensitivity => {
+                 Some(format!("{:.0}%", s.touch.gyro_sensitivity * 100.0))
+             }
+@@ -629,21 +629,21 @@
+             }
+             Opt::TouchMouseButton => Some(
+                 if s.touch.virtual_mouse_enabled {
+-                    "On"
++                    "开"
+                 } else {
+-                    "Off"
++                    "关"
+                 }
+                 .into(),
+             ),
+             Opt::TouchKeyboardButton => {
+-                Some(if s.touch.keyboard_button { "On" } else { "Off" }.into())
++                Some(if s.touch.keyboard_button { "开" } else { "关" }.into())
+             }
+-            Opt::TouchOffhand => Some(if s.touch.offhand_button { "On" } else { "Off" }.into()),
++            Opt::TouchOffhand => Some(if s.touch.offhand_button { "开" } else { "关" }.into()),
+             Opt::TouchShield => Some(
+                 if s.touch.shield_button {
+-                    "Button"
++                    "按键"
+                 } else {
+-                    "Sneak"
++                    "潜行"
+                 }
+                 .into(),
+             ),
+@@ -652,78 +652,78 @@
+             }
+             Opt::TouchAttackButtonLook => Some(
+                 if s.touch.attack_button_look {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+             Opt::TouchControlHub => Some(
+                 if s.touch.show_control_hub {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+-            Opt::TouchUiVibration => Some(if s.touch.ui_vibrate { "ON" } else { "OFF" }.into()),
+-            Opt::TouchGameVibration => Some(if s.touch.vibrate { "ON" } else { "OFF" }.into()),
++            Opt::TouchUiVibration => Some(if s.touch.ui_vibrate { "开" } else { "关" }.into()),
++            Opt::TouchGameVibration => Some(if s.touch.vibrate { "开" } else { "关" }.into()),
+             Opt::TouchCrosshairGestures => Some(
+                 if s.touch.crosshair_gestures {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+             Opt::TouchButtonScale => Some(format!("{:.0}%", s.touch.button_scale * 100.0)),
+-            Opt::TouchAnalog => Some(if s.touch.analog_movement { "ON" } else { "OFF" }.into()),
++            Opt::TouchAnalog => Some(if s.touch.analog_movement { "开" } else { "关" }.into()),
+             Opt::TouchInteract => Some(
+                 if s.touch.contextual_interact {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+-            Opt::TouchLeftHand => Some(if s.touch.left_handed { "ON" } else { "OFF" }.into()),
+-            Opt::TouchSprintButton => Some(if s.touch.sprint_button { "ON" } else { "OFF" }.into()),
+-            Opt::TouchSprintToggle => Some(if s.touch.sprint_toggle { "ON" } else { "OFF" }.into()),
++            Opt::TouchLeftHand => Some(if s.touch.left_handed { "开" } else { "关" }.into()),
++            Opt::TouchSprintButton => Some(if s.touch.sprint_button { "开" } else { "关" }.into()),
++            Opt::TouchSprintToggle => Some(if s.touch.sprint_toggle { "开" } else { "关" }.into()),
+             Opt::TouchInventoryControls => Some(
+                 if s.touch.inventory_controls {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+             Opt::TouchDynamicJoystick => Some(
+                 if s.touch.dynamic_joystick {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+             Opt::TouchDynamicAreaX => Some(format!("{:.0}%", s.touch.dynamic_area_x * 100.0)),
+             Opt::TouchDynamicAreaY => Some(format!("{:.0}%", s.touch.dynamic_area_y * 100.0)),
+             Opt::TouchSwapJumpSneak => {
+-                Some(if s.touch.swap_jump_sneak { "ON" } else { "OFF" }.into())
++                Some(if s.touch.swap_jump_sneak { "开" } else { "关" }.into())
+             }
+             Opt::AndroidInputSelection => Some(s.touch.input_selection.label().into()),
+             Opt::TouchAutoSprint => Some(
+                 if s.touch.sprint_with_joystick {
+-                    "ON"
++                    "开"
+                 } else {
+-                    "OFF"
++                    "关"
+                 }
+                 .into(),
+             ),
+-            Opt::TouchAvoidCutout => Some(if s.touch.avoid_cutout { "ON" } else { "OFF" }.into()),
++            Opt::TouchAvoidCutout => Some(if s.touch.avoid_cutout { "开" } else { "关" }.into()),
+             _ => None,
+         };
+         if let Some(value) = touch_value {
+-            return Text::literal(format!("{c}: {value}"));
++            return Text::literal(format!("{c}：{value}"));
+         }
+ 
+         match self {
+@@ -3086,7 +3086,7 @@
+             Page::Skin => "options.skinCustomisation.title",
+             Page::Online => "options.online.title",
+             Page::Controls => "controls.title",
+-            Page::Touch => "Touch Controls",
++            Page::Touch => "触屏控制",
+             Page::KeyBinds => "controls.keybinds.title",
+             Page::Mouse => "options.mouse_settings.title",
+             Page::Chat => "options.chat.title",
+@@ -3649,7 +3649,7 @@
+                             0.,
+                             0.,
+                             310.,
+-                            Text::literal("Touch Controls..."),
++                            Text::literal("触屏控制…"),
+                             Act::Push(Page::Touch),
+                         ),
+                         None,
+@@ -3668,7 +3668,7 @@
+                                 0.,
+                                 0.,
+                                 310.,
+-                                Text::literal("Controller Settings..."),
++                                Text::literal("手柄设置…"),
+                                 Act::ControllerSettings,
+                             ),
+                             None,
+@@ -3722,7 +3722,7 @@
+                 self.filter_option_rows(rows)
+             }
+             Page::Touch => {
+-                let mut rows = vec![Row::Header("Movement & Look Sensitivity")];
++                let mut rows = vec![Row::Header("移动与视角灵敏度")];
+                 rows.push(Row::Big(Opt::TouchMode));
+                 rows.extend(pairs(&[
+                     Opt::TouchCrosshairGestures,
+@@ -3731,13 +3731,13 @@
+                     Opt::TouchSensitivityHorizontal,
+                     Opt::TouchSensitivityVertical,
+                 ]));
+-                rows.push(Row::Header("Control Hub & Feedback"));
++                rows.push(Row::Header("控制中心与反馈"));
+                 rows.extend(pairs(&[
+                     Opt::TouchControlHub,
+                     Opt::TouchUiVibration,
+                     Opt::TouchGameVibration,
+                 ]));
+-                rows.push(Row::Header("HUD Buttons & Layout"));
++                rows.push(Row::Header("HUD 按钮与布局"));
+                 rows.extend(pairs(&[
+                     Opt::TouchMouseButton,
+                     Opt::TouchKeyboardButton,
+@@ -3751,7 +3751,7 @@
+                     Opt::TouchSwapJumpSneak,
+                     Opt::TouchAvoidCutout,
+                 ]));
+-                rows.push(Row::Header("Joystick, Actions & Gyroscope"));
++                rows.push(Row::Header("摇杆、动作与陀螺仪"));
+                 rows.extend(pairs(&[
+                     Opt::TouchAnalog,
+                     Opt::TouchSprintButton,
+@@ -3769,7 +3769,7 @@
+                         0.0,
+                         0.0,
+                         310.0,
+-                        Text::literal("Customize Touch & GoyControl Layout..."),
++                        Text::literal("自定义触屏与陀螺仪布局…"),
+                         Act::TouchLayout,
+                     ),
+                     None,
+--- a/crates/sunrise-client-render/src/android_controls/layout.rs
++++ b/crates/sunrise-client-render/src/android_controls/layout.rs
+@@ -17,16 +17,16 @@
+     pub const ALL: [Self; 3] = [Self::Crosshair, Self::Tap, Self::Dpad];
+     pub fn label(self) -> &'static str {
+         match self {
+-            Self::Crosshair => "Joystick & aim crosshair",
+-            Self::Tap => "Joystick & tap to interact",
+-            Self::Dpad => "D-Pad & tap to interact",
++            Self::Crosshair => "摇杆瞄准",
++            Self::Tap => "摇杆 + 点击交互",
++            Self::Dpad => "方向键 + 点击交互",
+         }
+     }
+     pub const SCHEMES: [(Self, bool, &str); 4] = [
+-        (Self::Crosshair, false, "Joystick & aim crosshair"),
+-        (Self::Tap, false, "Joystick & tap to interact"),
+-        (Self::Dpad, false, "D-Pad & tap to interact"),
+-        (Self::Dpad, true, "D-Pad & aim crosshair"),
++        (Self::Crosshair, false, "摇杆瞄准"),
++        (Self::Tap, false, "摇杆 + 点击交互"),
++        (Self::Dpad, false, "方向键 + 点击交互"),
++        (Self::Dpad, true, "方向键 + 准星瞄准"),
+     ];
+     pub fn index(self) -> usize {
+         match self {
+@@ -469,10 +469,10 @@
+ impl InputSelection {
+     pub fn label(self) -> &'static str {
+         match self {
+-            Self::Auto => "Auto",
+-            Self::Touch => "Touch",
+-            Self::KeyboardMouse => "Keyboard & Mouse",
+-            Self::Controller => "Controller",
++            Self::Auto => "自动",
++            Self::Touch => "触屏",
++            Self::KeyboardMouse => "键盘和鼠标",
++            Self::Controller => "手柄",
+         }
+     }
+     pub fn cycle(&mut self, back: bool) {

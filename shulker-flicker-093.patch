@@ -1,0 +1,34 @@
+--- a/crates/sunrise-client-render/src/block_entity_render.rs
++++ b/crates/sunrise-client-render/src/block_entity_render.rs
+@@ -1835,10 +1835,13 @@
+         let Some(visible) = scene.dynamic_visible else {
+             return true;
+         };
+-        if matches!(kind, Kind::EndGateway { .. } | Kind::Chest { .. }) {
+-            // Chests are never static-cached (see the client's CacheOptions), so
+-            // this callback is their culling path; skip occlusion queries here or
+-            // the async result can blink the chest in and out behind cover.
++        if matches!(
++            kind,
++            Kind::EndGateway { .. } | Kind::Chest { .. } | Kind::Shulker { .. }
++        ) {
++            // Chests and shulker boxes are never static-cached (see the client's
++            // CacheOptions), so this callback is their culling path; skip occlusion
++            // queries here or the async result can blink them in and out behind cover.
+             return true;
+         }
+         // A pack model may extend outside the vanilla envelope. Keep that
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -1125,7 +1125,10 @@
+             self.with_block_entity_scene(camera, alpha as f32, &dynamic_visible, |scene| {
+                 let visible = camera_list.into_iter().chain(shadow_only.iter().copied());
+                 let block_entity_cache = CacheOptions {
+-                    shulker_boxes: self.client.settings.sunrise.cache_shulker_boxes,
++                    // Shulker boxes had the same blinking as chests: their static
++                    // cache can drop/re-add the box while the section cache or open
++                    // animation refreshes. Keep them on the per-frame path too.
++                    shulker_boxes: false,
+                     signs: self.client.settings.sunrise.cache_signs,
+                     decorated_pots: self.client.settings.sunrise.cache_decorated_pots,
+                     bells: self.client.settings.sunrise.cache_bells,
