@@ -1,0 +1,296 @@
+--- a/crates/sunrise-mod-vocab/src/world/types.rs
++++ b/crates/sunrise-mod-vocab/src/world/types.rs
+@@ -1049,6 +1049,42 @@
+     }
+ }
+ 
++/// Natural spawning counters of a level's last spawn pass, read through
++/// `LevelRef::spawn_diagnostics` (a diagnostic aid; not saved).
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++// exhaustive: one counter per read the spawn diagnostics overlay shows
++#[derive(sunrise_mod_api_macros::Wire)]
++pub struct SpawnDiagnostics {
++    /// Every mob entity currently loaded in the level.
++    pub loaded_mobs: u32,
++    /// Loaded mobs of the `MONSTER` category.
++    pub loaded_monsters: u32,
++    /// Spawnable chunk count: union of every player's 17 by 17 square.
++    pub spawnable_chunks: u32,
++    /// Union chunks within 128 blocks of a non-spectator.
++    pub close_chunks: u32,
++    /// Chunks that passed the ticking test and entered the pass.
++    pub candidate_chunks: u32,
++    /// Wander positions tried this pass.
++    pub attempts: u32,
++    /// Positions whose picked type passed the placement rules.
++    pub positions_valid: u32,
++    /// Positions the spawn state accepted.
++    pub state_passed: u32,
++    /// Monster chunk/category starts refused by the local cap.
++    pub local_blocked: u32,
++    /// Monster mobs counted by the last spawn state.
++    pub counted_monsters: u32,
++    /// Monster global cap for that state.
++    pub monster_cap: u32,
++    /// Whether this pass tried the `MONSTER` category.
++    pub monster_enabled: bool,
++    /// Mobs admitted by natural spawning this pass.
++    pub spawned_tick: u32,
++    /// Mobs admitted by natural spawning since the level opened.
++    pub spawned_total: u64,
++}
++
+ /// Which categories a level's natural spawning (`NaturalSpawner.spawnForChunk`)
+ /// may spawn at all, read and set through `LevelRef::spawn_flags` and
+ /// `set_spawn_flags`. A flag only takes away, for its level alone: monsters
+--- a/crates/sunrise-mod-vocab/src/host/level_spawning.rs
++++ b/crates/sunrise-mod-vocab/src/host/level_spawning.rs
+@@ -12,6 +12,12 @@
+     /// None on a client and for a stale handle.
+     fn level_spawn_limits(&self, level: LevelRef) -> Option<SpawnLimits>;
+     /// Side: server.
++    /// The level's natural spawning counters from its last spawn pass
++    /// ([`SpawnDiagnostics`]): loaded mob counts, spawnable/candidate chunk
++    /// counts, attempts and admissions. None on a client, for a stale handle,
++    /// a parked level, or before the level's first pass.
++    fn level_spawn_diagnostics(&self, level: LevelRef) -> Option<SpawnDiagnostics>;
++    /// Side: server.
+     /// Which categories the level's natural spawning may spawn ([`SpawnFlags`]):
+     /// both on until a mod turns one off. Reads parked levels. None on a
+     /// client and for a stale handle.
+--- a/crates/sunrise-gameplay/src/game/server_side.rs
++++ b/crates/sunrise-gameplay/src/game/server_side.rs
+@@ -1188,6 +1188,10 @@
+     /// `ServerChunkCache.lastSpawnState` of each level: its spawnable chunks
+     /// and each `MobCategory`'s count.
+     pub(in crate::game::server_side) spawn_counts: HashMap<Dim, (i32, [i32; 8])>,
++    /// The last natural spawn pass's diagnostic counters, by level dimension
++    /// (`LevelRef::spawn_diagnostics`).
++    pub(in crate::game::server_side) spawn_diagnostics:
++        HashMap<mod_api::DimensionKey, mod_api::SpawnDiagnostics>,
+     /// The natural spawning policy mods set on each level (`LevelRef::set_spawn_limits`,
+     /// `set_spawn_flags`); a level with none spawns as vanilla. Kept while the world is open.
+     pub(in crate::game::server_side) spawn_policies:
+@@ -1509,6 +1513,7 @@
+             singleplayer_profile: None,
+             structure_templates: HashMap::new(),
+             spawn_counts: HashMap::new(),
++            spawn_diagnostics: HashMap::new(),
+             spawn_policies: HashMap::new(),
+             async_chunk_requests: Default::default(),
+             saved_chunk_readers: Default::default(),
+--- a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
+@@ -90,6 +90,15 @@
+     }
+ }
+ 
++/// What one natural spawn pass counted, for `SpawnDiagnostics`.
++#[derive(Clone, Copy, Debug, Default)]
++struct SpawnPassCounters {
++    attempts: u32,
++    positions_valid: u32,
++    state_passed: u32,
++    local_blocked: u32,
++}
++
+ /// A level's natural spawning policy, as mods set it through its `LevelRef`
+ /// (`Game::spawn_policies`): the categories' caps and which may spawn.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -116,6 +125,8 @@
+ #[derive(Default)]
+ pub struct SpawnScratch {
+     pub candidates: Vec<(i32, i32)>,
++    /// Union chunks of the last pass that were within 128 blocks of a non-spectator.
++    pub close_chunks: i32,
+     /// Each player's chunk at the last pass.
+     chunks: Vec<(i32, i32)>,
+     /// For each player, the others whose squares overlap its own, in order.
+@@ -218,6 +229,7 @@
+         self.prepare(players);
+         self.candidates.clear();
+         let mut count = 0;
++        let mut close_chunks = 0;
+         for (i, segment) in self.segments.iter().enumerate() {
+             count += segment.len();
+             let near = &self.neighbours[i];
+@@ -227,11 +239,15 @@
+                         Self::holds(self.chunks[j], c) && close_enough_for_spawning(&players[j], c)
+                     })
+                     || forced(c);
++                if close {
++                    close_chunks += 1;
++                }
+                 if close && keep(c) {
+                     self.candidates.push(c);
+                 }
+             }
+         }
++        self.close_chunks = close_chunks;
+         count as i32
+     }
+ }
+@@ -1830,8 +1846,18 @@
+         if players.is_empty() {
+             return;
+         }
++        let mobs_before = self.common.entities.mobs.len() as u32;
++        let loaded_monsters = self
++            .common
++            .entities
++            .mobs
++            .iter()
++            .filter(|m| Category::from_name(&m.kind.category) == Category::Monster)
++            .count() as u32;
+         let mut scratch = std::mem::take(&mut self.server.spawn_scratch);
+         let spawnable = self.spawning_chunks(&players, &mut scratch);
++        let close_chunks = scratch.close_chunks.max(0) as u32;
++        let candidate_chunks = scratch.candidates.len() as u32;
+         laps.lap("sn_candidates");
+         for &key in &scratch.candidates {
+             *self.common.world.inhabited.entry(key).or_insert(0) += 1;
+@@ -1896,6 +1922,7 @@
+         };
+         // ServerChunkCache.lastSpawnState, for the debug overlay.
+         let last_state = state.counts();
++        let monster_enabled = categories.contains(&Category::Monster);
+         // Util.shuffle.
+         for i in (1..scratch.candidates.len()).rev() {
+             let j = random.next_int_bound(i as i32 + 1).unwrap_or(0) as usize;
+@@ -1904,15 +1931,16 @@
+         laps.lap("sn_shuffle");
+         spawn_selection::attempt_counters(false);
+         let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+-            if !categories.is_empty() {
+-                self.run_natural_spawn_pass(
+-                    &categories,
+-                    scratch.candidates.drain(..),
+-                    &mut random,
+-                    &mut state,
+-                    &mut scratch.pass,
+-                );
++            if categories.is_empty() {
++                return SpawnPassCounters::default();
+             }
++            self.run_natural_spawn_pass(
++                &categories,
++                scratch.candidates.drain(..),
++                &mut random,
++                &mut state,
++                &mut scratch.pass,
++            )
+         }));
+         sunrise_threads::work::clear_work();
+         spawn_selection::attempt_counters(true);
+@@ -1920,6 +1948,40 @@
+         drop(lent);
+         self.common.world.random = random;
+         self.server.spawn_counts.insert(self.common.dim, last_state);
++        let counters = match &pass {
++            Ok(counters) => *counters,
++            Err(_) => SpawnPassCounters::default(),
++        };
++        let spawned_tick = (self.common.entities.mobs.len() as u32).saturating_sub(mobs_before);
++        let dim_key = self.common.dim.key();
++        let previous_total = self
++            .server
++            .spawn_diagnostics
++            .get(&dim_key)
++            .map_or(0, |d| d.spawned_total);
++        let (_, counts) = last_state;
++        let monster_limit = self.spawn_policy(dim_key).limits.monster;
++        let monster_cap = (i64::from(monster_limit) * i64::from(spawnable) / 289)
++            .clamp(0, i64::from(u32::MAX)) as u32;
++        self.server.spawn_diagnostics.insert(
++            dim_key,
++            mod_api::SpawnDiagnostics {
++                loaded_mobs: mobs_before,
++                loaded_monsters,
++                spawnable_chunks: spawnable.max(0) as u32,
++                close_chunks,
++                candidate_chunks,
++                attempts: counters.attempts,
++                positions_valid: counters.positions_valid,
++                state_passed: counters.state_passed,
++                local_blocked: counters.local_blocked,
++                counted_monsters: counts[Category::Monster as usize].max(0) as u32,
++                monster_cap,
++                monster_enabled,
++                spawned_tick,
++                spawned_total: previous_total + u64::from(spawned_tick),
++            },
++        );
+         scratch.spawn_buffers = state.into_parts().1;
+         self.server.spawn_scratch = scratch;
+         if let Err(payload) = pass {
+@@ -1937,7 +1999,7 @@
+         random: &mut LevelRandom,
+         state: &mut SpawnState,
+         scratch: &mut NaturalPassScratch,
+-    ) {
++    ) -> SpawnPassCounters {
+         let mut chunk = (0, 0);
+         let mut category_index = categories.len();
+         let mut cluster: Option<SpawnCluster> = None;
+@@ -1947,7 +2009,20 @@
+             || mod_api::__private::listened(mod_api::HookId::FinalizeSpawn)
+             || mod_api::__private::listened(mod_api::HookId::MobSpawnPlacementCheck)
+             || mod_api::__private::listened(mod_api::HookId::MobSpawnPositionCheck);
+-        let mut trace = |_: spawn_selection::Event<'_>| {};
++        let attempts = std::cell::Cell::new(0u32);
++        let positions_valid = std::cell::Cell::new(0u32);
++        let state_passed = std::cell::Cell::new(0u32);
++        let local_blocked = std::cell::Cell::new(0u32);
++        let mut trace = |event: spawn_selection::Event<'_>| match event {
++            spawn_selection::Event::Try(..) => attempts.set(attempts.get() + 1),
++            spawn_selection::Event::Test(_, _, passed) => {
++                positions_valid.set(positions_valid.get() + 1);
++                if passed {
++                    state_passed.set(state_passed.get() + 1);
++                }
++            }
++            _ => {}
++        };
+         let _save_lease = sunrise_sim::join_seq::visibility::PassLease::enter();
+         loop {
+             let next = {
+@@ -1978,6 +2053,8 @@
+                             if start[1] > level.min_y() {
+                                 cluster = SpawnCluster::new(&level, state, category, chunk, start);
+                             }
++                        } else if category == Category::Monster {
++                            local_blocked.set(local_blocked.get() + 1);
+                         }
+                     } else {
+                         let Some(next) = chunks.find(|&(x, z)| level.can_spawn_in_chunk(x, z))
+@@ -2010,6 +2087,12 @@
+                 scratch.players.refresh(self);
+             }
+         }
++        SpawnPassCounters {
++            attempts: attempts.get(),
++            positions_valid: positions_valid.get(),
++            state_passed: state_passed.get(),
++            local_blocked: local_blocked.get(),
++        }
+     }
+ 
+     /// Natural spawns still need the primary body after a veto or a transfer out of this level.
+--- a/crates/sunrise-gameplay/src/game/modding/native_level_spawning.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_level_spawning.rs
+@@ -264,6 +264,15 @@
+         self.native_level_world(level)?;
+         Some(self.spawn_policy(level.dimension()).limits)
+     }
++    /// The level's last natural spawn pass counters. None for a stale handle, on a
++    /// client, or before the level has had a pass.
++    pub fn level_spawn_diagnostics(
++        &self,
++        level: LevelRef,
++    ) -> Option<mod_api::SpawnDiagnostics> {
++        self.native_level_world(level)?;
++        self.server.spawn_diagnostics.get(&level.dimension()).copied()
++    }
+     /// The level's natural spawning flags. None for a stale handle or on a client.
+     pub fn level_spawn_flags(&self, level: LevelRef) -> Option<SpawnFlags> {
+         self.native_level_world(level)?;
