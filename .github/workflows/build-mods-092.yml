@@ -103,6 +103,7 @@ jobs:
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-spawn-anchor-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-enchant-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-ticket-093.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-load-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/spawn-top-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/spawn-diag-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-kill-093.patch"

@@ -26,17 +26,3 @@
                  })
                  .map(|g| g.conn)
                  .collect();
---- a/crates/sunrise-gameplay/src/game/world/levels.rs
-+++ b/crates/sunrise-gameplay/src/game/world/levels.rs
-@@ -2384,7 +2384,10 @@
-     /// each open they heard.
-     pub fn native_level_closed(&mut self, dim: Dim) {
--        self.remove_level_fake_players(dim.id());
-+        // A fake player is a guest, not an entity stored in one level: closing
-+        // the active level when the owner enters the Nether/Overworld must not
-+        // delete it from the hub. Its guest keeps its own dimension and
-+        // coordinates, and is still there when that level is opened again.
-         if let Some(index) = self
-             .server
-             .levels
-             .0

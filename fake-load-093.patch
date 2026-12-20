@@ -1,0 +1,21 @@
+diff --git a/crates/sunrise-sim/src/lan/hub.rs b/crates/sunrise-sim/src/lan/hub.rs
+index b3afd1d..68b7442 100644
+--- a/crates/sunrise-sim/src/lan/hub.rs
++++ b/crates/sunrise-sim/src/lan/hub.rs
+@@ -1384,7 +1384,15 @@ impl Hub {
+     ) -> impl Iterator<Item = (i32, i32)> {
+         self.guests
+             .simulation_iter()
+-            .filter(move |g| self.watches(g) && loads(g))
++            // A placed fake player is a ServerPlayer standing in this level. It
++            // has no client to send chunks to, but it is a player for the level:
++            // the chunks around it must stay loaded and ticking even when every
++            // real player has left this dimension.
++            .filter(move |g| {
++                (self.watches(g)
++                    || (g.is_fake() && g.placed && g.dimension == self.config.dimension))
++                    && loads(g)
++            })
+             .map(Guest::chunk)
+     }
+     /// `PlayerList.broadcastAll(packet, dimension)`: the players watching the level in place.
