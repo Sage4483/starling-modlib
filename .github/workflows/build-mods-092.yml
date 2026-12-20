@@ -12,7 +12,7 @@ on:
     inputs:
       mods:
         description: "mods in mods/ to compile, by file name without .smod"
-        default: "bridging ultimine supercam appleskin jade shulker frontier gamma"
+        default: "appleskin,bedrockminerextra,bridging,daysplayed,frontier,gamma,jade,minihud,playerbot,quickshulker,schematic,shulker,supercam,ultimine"
       staged:
         description: "build from the staged game (needed by mods with [native.*] rows)"
         type: boolean
