@@ -4,8 +4,8 @@
              .hub
              .guests
              .iter()
--            .position(|g| g.uuid == uuid && g.dimension == dimension)
-+            .position(|g| g.uuid == uuid && g.dimension == dimension && !g.dead)
+-            .position(|g| g.is_fake() && g.uuid == uuid && g.dimension == dimension)
++            .position(|g| g.is_fake() && g.uuid == uuid && g.dimension == dimension && !g.dead)
          {
              let existing = &host.hub.guests[index];
              if !existing.name.eq_ignore_ascii_case(name) {
@@ -21,7 +21,7 @@
 +            .hub
 +            .guests
 +            .iter()
-+            .position(|g| g.uuid == uuid && g.dimension == dimension && g.dead)
++            .position(|g| g.is_fake() && g.uuid == uuid && g.dimension == dimension && g.dead)
 +        {
 +            let Some(mut host) = self.server.lan.take() else {
 +                return None;
