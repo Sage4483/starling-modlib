@@ -705,7 +705,7 @@ index 4961ac9c9b..3f0af87a83 100644
      apply_player_fields(guest, level);
      if let Some(data) = saved_attachments(level) {
          guest.attachments.read_saved_over(data.clone());
-@@ -420,12 +420,36 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
+@@ -420,12 +420,37 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
      if level.ender_items.len() == 27 {
          guest.ender_items = level.ender_items.clone();
      }
