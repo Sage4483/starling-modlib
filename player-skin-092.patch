@@ -203,7 +203,7 @@ index da9c2eff0c..e80c003863 100644
 +                .hub
 +                .guests
 +                .iter()
-+                .any(|g| g.uuid == uuid && g.participates_online())
++                .any(|g| g.uuid == uuid)
          {
 -            return None;
 +            uuid = shifted_bot_uuid(uuid);
@@ -217,7 +217,7 @@ index da9c2eff0c..e80c003863 100644
              .guests
              .iter()
 -            .find(|g| g.uuid == uuid && g.dimension == level.dimension_id())
-+            .position(|g| g.uuid == uuid && g.dimension == dimension)
++            .position(|g| g.is_fake() && g.uuid == uuid && g.dimension == dimension)
          {
 -            return (g.name == name).then_some(mod_api::__private::game::player_ref(
 -                mod_api::EntityRef::new(epoch, g.entity_id as u32),
@@ -705,7 +705,7 @@ index 4961ac9c9b..3f0af87a83 100644
      apply_player_fields(guest, level);
      if let Some(data) = saved_attachments(level) {
          guest.attachments.read_saved_over(data.clone());
-@@ -420,12 +420,29 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
+@@ -420,12 +420,36 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
      if level.ender_items.len() == 27 {
          guest.ender_items = level.ender_items.clone();
      }
@@ -727,6 +727,14 @@ index 4961ac9c9b..3f0af87a83 100644
 +    inventory: &[(u8, String, u32, u32)],
 +    components: &std::collections::HashMap<u8, Box<crate::item_data::StackData>>,
 +) {
++    // 整份存档替换而不是覆盖：旧槽位先清空，避免读档时把上一只假人/玩家残留的
++    // 背包与装备留在身上，造成“召唤后凭空多出玩家一套装备”。
++    for slot in guest.inventory.iter_mut() {
++        *slot = None;
++    }
++    guest.armor = Default::default();
++    guest.offhand = None;
++    guest.equipment = Default::default();
 +    for (slot, item, count, damage) in inventory {
          let mut stack = ItemStack {
              item: Arc::from(item.as_str()),

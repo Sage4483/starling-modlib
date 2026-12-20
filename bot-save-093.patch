@@ -1,0 +1,39 @@
+diff -u -r a/crates/sunrise-gameplay/src/game/world/levels.rs b/crates/sunrise-gameplay/src/game/world/levels.rs
+--- a/crates/sunrise-gameplay/src/game/world/levels.rs	2026-12-21 01:30:44.954214699 +0800
++++ b/crates/sunrise-gameplay/src/game/world/levels.rs	2026-12-21 01:30:45.086212819 +0800
+@@ -2414,7 +2414,7 @@
+     /// individual record failed and was reported. A failed awaited flush ends the pass with
+     /// an error and no hook. Reopen levels as needed, then restore the active one.
+     pub fn run_requested_saves(&mut self) {
+-        if sunrise_gameplay_common::game::CommonGame::admit_entity_save().is_err() {
++        if self.admit_level_save().is_err() {
+             return;
+         }
+         let requested = std::mem::take(&mut self.server.levels.0.requested_saves);
+diff -u -r a/crates/sunrise-gameplay/src/game/world/world_ops_server.rs b/crates/sunrise-gameplay/src/game/world/world_ops_server.rs
+--- a/crates/sunrise-gameplay/src/game/world/world_ops_server.rs	2026-12-21 01:30:44.946214813 +0800
++++ b/crates/sunrise-gameplay/src/game/world/world_ops_server.rs	2026-12-21 01:30:45.084212848 +0800
+@@ -505,7 +505,22 @@
+         if self.server.world_save_starting {
+             return Err("a world save is already starting".into());
+         }
+-        self.common.admit_level_save()
++        match self.common.admit_level_save() {
++            Err(error)
++                if error.contains("entity pass is lifted")
++                    && self.server.lan.as_ref().is_some_and(|host| {
++                        host.hub.guests.iter().any(|g| g.is_fake())
++                    }) =>
++            {
++                // 假人玩家参与的访客回合/菜单可能在存档瞬间还挂着一个全局 pass；
++                // 不能因为这个就把整次退出存档/自动保存失败掉，记录后照常保存。
++                log::warn!(
++                    "Sunrise: entity pass still lifted with fake players present; saving anyway"
++                );
++                Ok(())
++            }
++            other => other,
++        }
+     }
+ 
+     /// Admit the save and notify mods before any player, level, or metadata writes.
