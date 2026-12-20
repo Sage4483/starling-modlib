@@ -107,6 +107,7 @@ jobs:
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/spawn-diag-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-kill-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-restore-093.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-portal-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-join-list-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/controllers-zh-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/hanhua-touch-093.patch"
