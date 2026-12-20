@@ -20,7 +20,7 @@ diff -u -r a/crates/sunrise-gameplay/src/game/world/world_ops_server.rs b/crates
 -        self.common.admit_level_save()
 +        match self.common.admit_level_save() {
 +            Err(error)
-+                if error.contains("entity pass is lifted")
++                if error.to_string().contains("entity pass is lifted")
 +                    && self.server.lan.as_ref().is_some_and(|host| {
 +                        host.hub.guests.iter().any(|g| g.is_fake())
 +                    }) =>
