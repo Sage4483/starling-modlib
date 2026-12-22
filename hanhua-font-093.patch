@@ -1,0 +1,111 @@
+--- a/crates/sunrise-client-render/Cargo.toml
++++ b/crates/sunrise-client-render/Cargo.toml
+@@ -7,6 +7,8 @@
+ description = "The client's world data, rendering and screens: chunks, meshing, light, streaming, the renderer, the HUD, menus and settings; no gameplay"
+ 
+ [dependencies]
++# Hanhua: bundled CJK fallback face for glyphs a resource font leaves blank.
++sunrise-theme = { path = "../sunrise-theme" }
+ # The settings stores of the crates above the engine (docs/layers.md, "Platform registries").
+ sunrise-hooks = { path = "../sunrise-hooks" }
+ # Starling: the performance overlay's row on the graphics settings' Advanced page.
+@@ -140,7 +142,6 @@
+ mod_platform = { package = "sunrise-mod-api", path = "../sunrise-mod-api", features = ["testing"] }
+ sunrise-perf = { path = "../sunrise-perf" }
+ # Tests: a TrueType font to load, and the design system the menus' motion curves match.
+-sunrise-theme = { path = "../sunrise-theme" }
+ sunrise-items = { path = "../sunrise-items", features = ["test-support"] }
+ sunrise-game-data = { path = "../sunrise-game-data", features = ["test-effect-registry"] }
+ sunrise-mod-package = { path = "../sunrise-mod-package", default-features = false, features = ["folder"] }
+--- a/crates/sunrise-client-render/src/font.rs
++++ b/crates/sunrise-client-render/src/font.rs
+@@ -57,6 +57,9 @@
+     rows: [u32; 16],
+     left: u32,
+     right: u32,
++    /// Whether any row has a set bit. A resource pack can carry all-zero placeholder lines;
++    /// such a glyph is not ink and must not hide the next provider (or the fallback face).
++    ink: bool,
+ }
+ /// A provider's `filter` (`FontOption.Filter`): the options it needs.
+ #[derive(Clone, Copy, Default)]
+@@ -299,7 +302,7 @@
+         } else {
+             (mask.leading_zeros(), 31 - mask.trailing_zeros())
+         };
+-        out.insert(codepoint, HexGlyph { rows, left, right });
++        out.insert(codepoint, HexGlyph { rows, left, right, ink: mask != 0 });
+     }
+ }
+ fn read_json(source: &ResourceSource, path: &str) -> Option<serde_json::Value> {
+@@ -652,6 +655,39 @@
+     }
+     glyphs
+ }
++/// Bundled CJK face used only when the resource font has no ink for a character. The
++/// workflow replaces `sunrise-theme`'s Geist files with Noto Sans SC; in an unpatched build
++/// this face has no CJK glyphs, so nothing changes for Latin.
++static PIXEL_FALLBACK: std::sync::OnceLock<Option<ab_glyph::FontVec>> = std::sync::OnceLock::new();
++fn pixel_fallback_hex(c: char) -> Option<HexGlyph> {
++    let font = PIXEL_FALLBACK
++        .get_or_init(|| ab_glyph::FontVec::try_from_vec(sunrise_theme::fonts::GEIST_REGULAR.to_vec()).ok())
++        .as_ref()?;
++    let id = ab_glyph::Font::glyph_id(font, c);
++    if id.0 == 0 {
++        return None;
++    }
++    let upem = ab_glyph::Font::units_per_em(font).unwrap_or(1000.0);
++    let scale = ab_glyph::PxScale::from(15.0 * ab_glyph::Font::height_unscaled(font) / upem);
++    let glyph = id.with_scale_and_position(scale, ab_glyph::point(0.0, 14.0));
++    let outline = ab_glyph::Font::outline_glyph(font, glyph)?;
++    let b = outline.px_bounds();
++    let (ox, oy) = (b.min.x.round() as i32, b.min.y.round() as i32);
++    let mut rows = [0u32; 16];
++    let mut ink = false;
++    outline.draw(|x, y, cov| {
++        if cov < 0.42 {
++            return;
++        }
++        let gx = x as i32 + ox;
++        let gy = y as i32 + oy;
++        if (0..16).contains(&gx) && (0..16).contains(&gy) {
++            rows[gy as usize] |= 1u32 << (31 - gx);
++            ink = true;
++        }
++    });
++    ink.then_some(HexGlyph { rows, left: 0, right: 15, ink })
++}
+ /// The ids of every font definition (`font/**/*.json` of each namespace).
+ fn font_ids(source: &ResourceSource) -> Vec<String> {
+     source
+@@ -1120,6 +1156,7 @@
+                 Provider::Unihex(filter, def, glyphs) if filter.passes(uniform, japanese) => {
+                     let glyphs = glyphs.get_or_insert_with(|| load_hex(&self.source, def));
+                     if let Some(h) = glyphs.get(&u32::from(c)).copied()
++                        && h.ink
+                         && !(non_fishy && fishy_advance(hex_advance(&h)))
+                     {
+                         return self.rasterize_hex(region, h);
+@@ -1153,6 +1190,11 @@
+                 _ => {}
+             }
+         }
++        // A provider's all-zero placeholder (or a font whose glyph is absent): draw the
++        // bundled CJK face as a 16x16 pixel glyph so the text stays readable.
++        if let Some(h) = pixel_fallback_hex(c) {
++            return self.rasterize_hex(region, h);
++        }
+         None
+     }
+     fn rasterize_hex(&self, region: &mut Region, h: HexGlyph) -> Option<Glyph> {
+@@ -1286,7 +1328,9 @@
+                 }
+                 Provider::Unihex(filter, def, glyphs) if filter.passes(uniform, japanese) => {
+                     let glyphs = glyphs.get_or_insert_with(|| load_hex(&self.source, def));
+-                    if let Some(h) = glyphs.get(&u32::from(c)) {
++                    if let Some(h) = glyphs.get(&u32::from(c))
++                        && h.ink
++                    {
+                         return Some(hex_advance(h));
+                     }
+                 }
