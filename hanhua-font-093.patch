@@ -38,18 +38,7 @@
  /// The ids of every font definition (`font/**/*.json` of each namespace).
  fn font_ids(source: &ResourceSource) -> Vec<String> {
      source
-@@ -1075,6 +1090,10 @@
-         c: char,
-         non_fishy: bool,
-     ) -> Option<Glyph> {
-+        // Bundled CJK pixel glyphs take priority over the resource font's unifont.
-+        if let Some(h) = pixel_fallback_hex(c) {
-+            return self.rasterize_hex(region, h);
-+        }
-         let (uniform, japanese) = (self.uniform, self.japanese);
-         for provider in &mut set.providers {
-             match provider {
-@@ -1120,6 +1139,7 @@
+@@ -1120,6 +1135,7 @@
                  Provider::Unihex(filter, def, glyphs) if filter.passes(uniform, japanese) => {
                      let glyphs = glyphs.get_or_insert_with(|| load_hex(&self.source, def));
                      if let Some(h) = glyphs.get(&u32::from(c)).copied()
@@ -57,17 +46,19 @@
                          && !(non_fishy && fishy_advance(hex_advance(&h)))
                      {
                          return self.rasterize_hex(region, h);
-@@ -1265,6 +1285,9 @@
-     /// A character's advance in `set` (its first provider that has it, fishy or not, as the
-     /// by-width table of `FontSet.reload` takes it), without rasterizing it.
-     fn provider_advance(&self, set: &mut FontSet, c: char) -> Option<f32> {
+@@ -1153,6 +1169,11 @@
+                 _ => {}
+             }
+         }
++        // Last resort: the bundled CJK pixel table, for glyphs the resource font
++        // has no ink for. Normal glyphs stay in the resource font's own style.
 +        if let Some(h) = pixel_fallback_hex(c) {
-+            return Some(hex_advance(&h));
++            return self.rasterize_hex(region, h);
 +        }
-         let (uniform, japanese) = (self.uniform, self.japanese);
-         for provider in &mut set.providers {
-             match provider {
-@@ -1286,7 +1309,9 @@
+         None
+     }
+     fn rasterize_hex(&self, region: &mut Region, h: HexGlyph) -> Option<Glyph> {
+@@ -1286,7 +1307,9 @@
                  }
                  Provider::Unihex(filter, def, glyphs) if filter.passes(uniform, japanese) => {
                      let glyphs = glyphs.get_or_insert_with(|| load_hex(&self.source, def));
@@ -78,6 +69,28 @@
                          return Some(hex_advance(h));
                      }
                  }
+@@ -1298,6 +1321,9 @@
+                 _ => {}
+             }
+         }
++        if let Some(h) = pixel_fallback_hex(c) {
++            return Some(hex_advance(&h));
++        }
+         None
+     }
+     /// Atlas pixels rasterized since the last drain. Inside a draw scope, records a flush for
+--- a/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+@@ -311,6 +311,9 @@
+         self.client.map_tiles.clear();
+         self.client.text_patches.get_mut().clear();
+         self.client.kept_block_entities.get_mut().clear();
++        // The font cache points at glyphs rasterized into the old renderer's
++        // atlas texture; the new texture only has the pack's own pixels.
++        self.client.gui.atlas.font.reset_cache();
+         sunrise_client::ui_theme::reset_atlas();
+     }
+ 
 --- /dev/null
 +++ b/crates/sunrise-client-render/src/cjk_fallback.hex
 @@ -0,0 +1,7043 @@

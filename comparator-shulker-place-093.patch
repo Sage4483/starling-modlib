@@ -1,0 +1,15 @@
+--- a/crates/sunrise-gameplay/src/game/blocks/block_items_server.rs
++++ b/crates/sunrise-gameplay/src/game/blocks/block_items_server.rs
+@@ -56,6 +56,12 @@
+         }
+         if self.common.world.block_entities.get(&key).is_some() {
+             self.apply_placed_item(pos, stack, game_master);
++            // `BlockItem.updateBlockEntityComponents` calls `BlockEntity.setChanged()`
++            // after applying the item's components, which notifies every adjacent
++            // comparator. The earlier state write only saw the freshly-created,
++            // empty block entity, so without this a placed container's signal is
++            // never re-read.
++            self.server_container_changed(key);
+         }
+     }
+ 
