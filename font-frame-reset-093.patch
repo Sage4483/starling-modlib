@@ -1,0 +1,59 @@
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -4164,6 +4164,27 @@
+             Option<&mut dyn sunrise_client::gfx::world_primitives::FrameHooks>,
+         ) -> Result<bool>,
+     ) -> Result<bool> {
++        let result = self.render_with_hooks_inner(consume);
++        if !matches!(result, Ok(true)) {
++            // A frame can be refused before its uploads reach the GPU (surface
++            // occluded, out of date, or lost). The glyph rects it cached would
++            // then point into an atlas that never received their pixels, so
++            // every later frame would reuse the blank rect without queuing the
++            // patch again. Forget them and rasterize them into the next frame.
++            self.client.gui.atlas.font.reset_cache();
++            sunrise_client::ui_theme::reset_atlas();
++        }
++        result
++    }
++
++    fn render_with_hooks_inner(
++        &mut self,
++        consume: impl FnOnce(
++            &mut Renderer,
++            &Frame<'_>,
++            Option<&mut dyn sunrise_client::gfx::world_primitives::FrameHooks>,
++        ) -> Result<bool>,
++    ) -> Result<bool> {
+         self.begin_frame_draws();
+         self.extract_arm_poses();
+         let prepare = spans::guard("prepare");
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+@@ -642,6 +642,16 @@
+         } else {
+             false
+         };
++        if !drawn {
++            // The loading screen's glyphs were cached while the batch was
++            // built, but a refused frame drops its upload patches. Reset the
++            // font/raster caches so the next frame queues the pixels again.
++            match &self.gui {
++                Some(gui) => gui.atlas.font.reset_cache(),
++                None => self.boot.font.reset_cache(),
++            }
++            sunrise_client::ui_theme::reset_atlas();
++        }
+         if drawn && self.gui.is_some() && self.menu.pending.is_none() {
+             self.title_drawn = true;
+         }
+--- a/crates/sunrise-client-gameplay/src/game/runtime/no_resources.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/no_resources.rs
+@@ -106,6 +106,7 @@
+         }
+         // The frame was not shown (the first one often isn't): the glyphs it
+         // rasterized never reached the atlas, so draw them again next frame.
++        self.gui.atlas.font.reset_cache();
+         sunrise_client::ui_theme::reset_atlas();
+         if let Some(window) = &self.window {
+             window.request_redraw();
