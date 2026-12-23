@@ -1,0 +1,14 @@
+--- a/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/natural_spawning.rs
+@@ -1740,7 +1740,10 @@
+             players,
+             |chunk| tickets.forces_natural_spawning(chunk),
+             |(cx, cz)| {
+-                levels.loaded_ticking(cx, cz) && super::ticking_chunk(&self.common.world, cx, cz)
++                // `ChunkMap.collectSpawningChunks` only counts chunks in the
++                // entity-ticking range: within a player's simulation distance
++                // (simulation level <= 31), not merely loaded for block ticking.
++                levels.entity_ticking(cx, cz) && super::ticking_chunk(&self.common.world, cx, cz)
+             },
+         )
+     }
