@@ -19,7 +19,32 @@
      }
  }
  fn read_json(source: &ResourceSource, path: &str) -> Option<serde_json::Value> {
-@@ -652,6 +655,18 @@
+@@ -585,10 +588,12 @@
+             return (empty, None);
+         }
+         let mut rgba = vec![0u8; (w * h * 4) as usize];
++        let mut has_ink = false;
+         outline.draw(|x, y, coverage| {
+             let v = if coverage < 0.1 {
+                 0
+             } else {
++                has_ink = true;
+                 (coverage.min(1.0) * 255.0).round() as u8
+             };
+             let i = ((y * w + x) * 4) as usize;
+@@ -596,6 +601,11 @@
+                 px.copy_from_slice(&[v; 4]);
+             }
+         });
++        // A cmap entry with no outline (or only sub-threshold coverage) is
++        // invisible; report it as missing so the next provider/fallback runs.
++        if !has_ink {
++            return (empty, None);
++        }
+         let os = self.oversample;
+         // GlyphBitmap: bitmap_left / bitmap_top over the oversampling, and
+         // top = 7 - bearingTop.
+@@ -652,6 +662,18 @@
      }
      glyphs
  }
@@ -38,22 +63,18 @@
  /// The ids of every font definition (`font/**/*.json` of each namespace).
  fn font_ids(source: &ResourceSource) -> Vec<String> {
      source
-@@ -1073,8 +1088,14 @@
-         set: &mut FontSet,
-         region: &mut Region,
-         c: char,
-         non_fishy: bool,
-     ) -> Option<Glyph> {
-+        // Bundled CJK pixel glyphs take priority over the resource font. Some
-+        // installs resolve a resource glyph that carries no visible pixels,
-+        // so a last-resort fallback would still leave the character blank.
-+        if let Some(h) = pixel_fallback_hex(c) {
-+            return self.rasterize_hex(region, h);
-+        }
-         let (uniform, japanese) = (self.uniform, self.japanese);
-         for provider in &mut set.providers {
-             match provider {
-@@ -1120,6 +1141,7 @@
+@@ -1096,7 +1118,9 @@
+                 Provider::Bitmap(filter, glyphs) if filter.passes(uniform, japanese) => {
+                     match glyphs.get(&c) {
+                         Some(BitmapGlyph::Atlas(g)) if !(non_fishy && fishy_advance(g.advance)) => {
+-                            return Some(*g);
++                            if g.rect.is_some() || pixel_fallback_hex(c).is_none() {
++                                return Some(*g);
++                            }
+                         }
+                         Some(BitmapGlyph::Sheet(cell))
+                             if !(non_fishy && fishy_advance(cell.glyph.advance)) =>
+@@ -1120,6 +1144,7 @@
                  Provider::Unihex(filter, def, glyphs) if filter.passes(uniform, japanese) => {
                      let glyphs = glyphs.get_or_insert_with(|| load_hex(&self.source, def));
                      if let Some(h) = glyphs.get(&u32::from(c)).copied()
@@ -61,18 +82,30 @@
                          && !(non_fishy && fishy_advance(hex_advance(&h)))
                      {
                          return self.rasterize_hex(region, h);
-@@ -1267,7 +1289,10 @@
-     fn provider_advance(&self, set: &mut FontSet, c: char) -> Option<f32> {
+@@ -1138,6 +1163,10 @@
+                             });
+                         }
+                         let (glyph, bitmap) = ttf.glyph(*id);
++                        // An empty resource glyph must not hide the CJK fallback.
++                        if bitmap.is_none() && pixel_fallback_hex(c).is_some() {
++                            continue;
++                        }
+                         return match bitmap {
+                             Some((w, h, rgba)) => {
+                                 let (x, y) = region.place(w, h, rgba, self.atlas, self.region)?;
+@@ -1153,6 +1182,11 @@
+                 _ => {}
+             }
+         }
++        // Last resort: the bundled CJK pixel table, for glyphs the resource font
++        // has no ink for. Normal glyphs stay in the resource font's own style.
 +        if let Some(h) = pixel_fallback_hex(c) {
-+            return Some(hex_advance(&h));
++            return self.rasterize_hex(region, h);
 +        }
-         let (uniform, japanese) = (self.uniform, self.japanese);
-         for provider in &mut set.providers {
-             match provider {
-                 Provider::Space(advances) => {
-                     if let Some(a) = advances.get(&c) {
-                         return Some(*a);
-@@ -1286,7 +1311,9 @@
+         None
+     }
+     fn rasterize_hex(&self, region: &mut Region, h: HexGlyph) -> Option<Glyph> {
+@@ -1286,7 +1320,9 @@
                  }
                  Provider::Unihex(filter, def, glyphs) if filter.passes(uniform, japanese) => {
                      let glyphs = glyphs.get_or_insert_with(|| load_hex(&self.source, def));
@@ -83,9 +116,19 @@
                          return Some(hex_advance(h));
                      }
                  }
+@@ -1298,6 +1334,9 @@
+                 _ => {}
+             }
+         }
++        if let Some(h) = pixel_fallback_hex(c) {
++            return Some(hex_advance(&h));
++        }
+         None
+     }
+     /// Atlas pixels rasterized since the last drain. Inside a draw scope, records a flush for
 --- a/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
-@@ -311,6 +311,9 @@
+@@ -310,6 +310,9 @@
          self.client.map_tiles.clear();
          self.client.text_patches.get_mut().clear();
          self.client.kept_block_entities.get_mut().clear();
@@ -95,6 +138,36 @@
          sunrise_client::ui_theme::reset_atlas();
      }
  
+--- a/crates/sunrise-client/src/ui_theme.rs
++++ b/crates/sunrise-client/src/ui_theme.rs
+@@ -335,7 +335,11 @@
+                 top: 0.0,
+             },
+         };
+-        if made.rect.is_some() || made.left == 0.0 {
++        // Only cache glyphs that actually reached the atlas. A failed upload
++        // (full shelf) clears the cache and returns `rect: None`; caching that
++        // blank here would hide the character permanently when its left bound
++        // happens to be 0, which is common for CJK glyphs.
++        if made.rect.is_some() {
+             self.entries.insert(key, made);
+         }
+         made
+--- a/crates/sunrise-client/src/android_control_theme.rs
++++ b/crates/sunrise-client/src/android_control_theme.rs
+@@ -619,7 +619,11 @@
+                 top: 0.0,
+             },
+         };
+-        if made.rect.is_some() || made.left == 0.0 {
++        // Only cache glyphs that actually reached the atlas. A failed upload
++        // (full shelf) clears the cache and returns `rect: None`; caching that
++        // blank here would hide the character permanently when its left bound
++        // happens to be 0, which is common for CJK glyphs.
++        if made.rect.is_some() {
+             self.entries.insert(key, made);
+         }
+         made
 --- /dev/null
 +++ b/crates/sunrise-client-render/src/cjk_fallback.hex
 @@ -0,0 +1,7043 @@
