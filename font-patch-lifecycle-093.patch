@@ -1,0 +1,133 @@
+--- a/crates/sunrise-client-render/src/hud/batch_text.rs
++++ b/crates/sunrise-client-render/src/hud/batch_text.rs
+@@ -289,7 +289,10 @@
+             ));
+             cursor += advance;
+         }
+-        self.patches.extend(font.take_patches());
++        // Glyph pixels stay queued in the atlas until a frame that is actually
++        // presented drains them. Scratch batches used for measuring and hit
++        // tests draw text too, but are thrown away; draining them here left the
++        // cached glyph rects pointing at an atlas that never got their pixels.
+         let white = font.white();
+         let missing_rect = font.missing_rect();
+         // ARGB.scaleRGB(color, 0.25): the default shadow colour.
+--- a/crates/sunrise-client-render/src/font.rs
++++ b/crates/sunrise-client-render/src/font.rs
+@@ -1001,6 +1001,7 @@
+         cache.region.cursor = (0, 0);
+         cache.region.row = 0;
+         cache.region.full = false;
++        cache.region.pending.clear();
+         self.generation.set(next_generation());
+     }
+     /// Call once per frame before any text is laid out. When the dynamic
+--- a/crates/sunrise-client/src/ui_theme.rs
++++ b/crates/sunrise-client/src/ui_theme.rs
+@@ -445,8 +445,6 @@
+     pub fn finish(self) {
+         let pending = with_cache(self.atlas, |c| std::mem::take(&mut c.pending));
+         self.batch.patches.extend(pending);
+-        // Pack glyphs `layout` borrowed from the resource pack's font.
+-        self.batch.patches.extend(self.atlas.font.take_patches());
+     }
+ 
+     // ---- geometry, snapped to physical pixels ----
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -4251,7 +4251,8 @@
+                     );
+                     pr.lap("pr_loading");
+                     drop(prepare);
+-                    return renderer.render(&loading_frame(&hud), None);
++                    hud.patches.extend(self.client.gui.atlas.font.take_patches());
++                return renderer.render(&loading_frame(&hud), None);
+                 }
+                 return Ok(false);
+             }
+@@ -4296,6 +4297,7 @@
+                 );
+                 pr.lap("pr_loading");
+                 drop(prepare);
++                hud.patches.extend(self.client.gui.atlas.font.take_patches());
+                 return renderer.render(&loading_frame(&hud), None);
+             }
+             return Ok(false);
+@@ -4319,6 +4321,7 @@
+                 );
+                 pr.lap("pr_loading");
+                 drop(prepare);
++                hud.patches.extend(self.client.gui.atlas.font.take_patches());
+                 return renderer.render(&loading_frame(&hud), None);
+             }
+             return Ok(false);
+@@ -4342,6 +4345,7 @@
+             self.client.client_pack.item_renderer.end_gui_frame();
+             pr.lap("pr_loading");
+             drop(prepare);
++            hud.patches.extend(self.client.gui.atlas.font.take_patches());
+             return self
+                 .client
+                 .renderer
+@@ -5035,6 +5039,10 @@
+             self.client.map_slots.forget();
+         }
+         hud.patches.append(self.client.text_patches.get_mut());
++        // Glyphs rasterized while building this frame upload with it. Text is
++        // also drawn by scratch/measure/click batches, which must not take the
++        // patches away from the frame that is presented.
++        hud.patches.extend(self.client.gui.atlas.font.take_patches());
+         self.dynamic_texture_commands(&mut hud.dynamic_commands);
+         let entity_spans = std::mem::take(self.client.entity_spans.get_mut());
+         let entity_motion = std::mem::take(self.client.entity_motion.get_mut());
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+@@ -615,6 +615,10 @@
+             self.draw_menu(&mut batch);
+         }
+         self.draw_menu_touch_editor(&mut batch, size);
++        batch.patches.extend(self.boot.font.take_patches());
++        if let Some(gui) = &self.gui {
++            batch.patches.extend(gui.atlas.font.take_patches());
++        }
+         self.menu.frame_drawn((batch.width, batch.height));
+         let yaw = self.panorama_rotation.update(
+             self.started.elapsed().as_secs_f32(),
+--- a/crates/sunrise-client-gameplay/src/game/runtime/no_resources.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/no_resources.rs
+@@ -96,6 +96,7 @@
+         self.with_ui(&mut batch, self.projected_pointer().pixel(), |ui| {
+             self.screen.draw(ui)
+         });
++        batch.patches.extend(self.gui.atlas.font.take_patches());
+         let Some(renderer) = &mut self.renderer else {
+             return;
+         };
+--- a/crates/sunrise-client-gameplay/src/game/world/saving_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/saving_client.rs
+@@ -241,6 +241,7 @@
+             "Saving world...",
+             progress,
+         );
++        hud.patches.extend(self.client.gui.atlas.font.take_patches());
+         renderer.render(&loading_frame(&hud), None)?;
+         Ok(())
+     }
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -1121,6 +1121,7 @@
+             if let Some(prev) = prev_cwd {
+                 let _ = std::env::set_current_dir(prev);
+             }
++            b.patches.extend(gui.atlas.font.take_patches());
+             if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
+                 crate::ha_launcher::client::ui_theme::reset_atlas();
+             }
+@@ -2195,6 +2196,7 @@
+             }
+         }
+         ui.finish();
++        b.patches.extend(gui.atlas.font.take_patches());
+ 
+         if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
+             // A suspended/lost surface skips the frame, including its glyph
