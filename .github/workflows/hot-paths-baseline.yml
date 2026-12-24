@@ -176,7 +176,7 @@ jobs:
         run: |
           set -ex
           cargo build -q -p sunrise-prepare
-          ./target/debug/sunrise-prepare --prepare --root . \
+          ./target/debug/sunrise-prepare --prepare --complete --root . \
             --version-json "$GAME_FILES/version.json" \
             --client-jar "$GAME_FILES/client.jar" \
             --libraries-dir "$GAME_FILES/libraries" \
