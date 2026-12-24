@@ -1,0 +1,233 @@
+name: hot-paths-baseline
+# The engine's tick hot paths, measured on a clean checkout: builds `sunrise-hot-paths-game`,
+# prepares 26.3 resources from Mojang's own files, and runs `tools/hot_paths.py measure` so a
+# before/after pair needs no desktop Rust machine. Nothing here patches the tree: it is the
+# engine as the tag has it, which is what an optimization is compared against.
+#
+# Per-run cost: the game build dominates (fast profile, ThinLTO only in `release`); the
+# libraries and asset store are cached, so only the first run pays for them.
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "tag or branch of the starling source to measure"
+        default: "v0.9.3"
+      only:
+        description: "hot-path workload prefixes, comma-separated"
+        default: "server.tick"
+      profile:
+        description: "cargo profile; keep it the same between the before and the after run"
+        type: choice
+        options: ["fast", "release"]
+        default: "fast"
+      valgrind:
+        description: "count instructions and allocations (slower; wall_ns is taken either way)"
+        type: boolean
+        default: true
+      count_samples:
+        description: "samples per workload for the counts"
+        default: "1"
+      wall_samples:
+        description: "samples per workload for wall time"
+        default: "3"
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 420
+    env:
+      GAME_FILES: ${{ github.workspace }}/game-files
+    steps:
+      - name: swap
+        run: |
+          set -e
+          where=/mnt
+          size=10G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=8G; fi
+          sudo swapoff -a || true
+          sudo fallocate -l "$size" "$where/release.swap" || fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          sudo sysctl -w vm.swappiness=60
+          free -h
+          echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
+      - name: the source
+        run: |
+          set -ex
+          curl -fL --retry 3 -o /tmp/src.tar.gz \
+            "https://codeload.github.com/starling-client/starling/tar.gz/refs/tags/${{ inputs.source_ref }}"
+          mkdir -p src && tar xzf /tmp/src.tar.gz -C src --strip-components=1
+          test -f src/tools/hot_paths.py
+          test -f src/crates/sunrise-hot-paths-game/Cargo.toml
+          git -C src init -q . 2>/dev/null || true
+          echo "SOURCE_SHA=$(git -C src rev-parse --short HEAD 2>/dev/null || echo none)" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: rust
+        working-directory: src
+        run: bash tools/ci/rustup_install.sh --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+      - name: valgrind
+        if: inputs.valgrind
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - name: Mojang's 26.3 files
+        run: |
+          set -ex
+          python3 - <<'PY'
+          import concurrent.futures, hashlib, json, os, pathlib, sys, urllib.request
+
+          root = pathlib.Path(os.environ["GAME_FILES"])
+          root.mkdir(parents=True, exist_ok=True)
+          VERSION_JSON = os.environ.get(
+              "VERSION_JSON_URL",
+              "https://piston-meta.mojang.com/v1/packages/8a56e718e635b6285e362744be29149f3402cc6c/26.3.json",
+          )
+
+          def fetch(url, dest, sha1=None):
+              dest = pathlib.Path(dest)
+              if dest.exists() and sha1 and dest.stat().st_size:
+                  if hashlib.sha1(dest.read_bytes()).hexdigest() == sha1:
+                      return 0
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              tmp = dest.with_suffix(dest.suffix + ".part")
+              for _ in range(4):
+                  try:
+                      with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+                          while True:
+                              chunk = r.read(1 << 20)
+                              if not chunk:
+                                  break
+                              f.write(chunk)
+                      if sha1:
+                          got = hashlib.sha1(tmp.read_bytes()).hexdigest()
+                          if got != sha1:
+                              tmp.unlink(missing_ok=True)
+                              continue
+                      tmp.replace(dest)
+                      return 1
+                  except Exception as error:  # noqa: BLE001 - retried below
+                      print(f"retry {url}: {error}", file=sys.stderr)
+                      tmp.unlink(missing_ok=True)
+              raise SystemExit(f"could not download {url}")
+
+          version = json.load(urllib.request.urlopen(VERSION_JSON, timeout=120))
+          (root / "version.json").write_text(json.dumps(version))
+          print("version", version["id"], "java", version.get("javaVersion", {}).get("majorVersion"))
+
+          jobs = []
+          client = version["downloads"]["client"]
+          jobs.append((client["url"], root / "client.jar", client["sha1"]))
+          server = version["downloads"].get("server")
+          if server:
+              jobs.append((server["url"], root / "server.jar", server["sha1"]))
+
+          for library in version["libraries"]:
+              artifact = (library.get("downloads") or {}).get("artifact")
+              if not artifact:
+                  continue
+              path = artifact.get("path") or os.path.join(
+                  *artifact["url"].split("/")[-3:]
+              )
+              jobs.append((artifact["url"], root / "libraries" / path, artifact.get("sha1")))
+
+          index = version["assetIndex"]
+          index_file = root / "assets" / "indexes" / f"{index['id']}.json"
+          jobs.append((index["url"], index_file, index.get("sha1")))
+
+          done = 0
+          with concurrent.futures.ThreadPoolExecutor(24) as pool:
+              for got in pool.map(lambda job: fetch(*job), jobs):
+                  done += got
+          print(f"jars and libraries: {done} downloaded, {len(jobs)} wanted")
+
+          store = root / "assets"
+          objects = json.loads(index_file.read_text())["objects"]
+          asset_jobs = []
+          for entry in objects.values():
+              digest = entry["hash"]
+              asset_jobs.append((
+                  f"https://resources.download.minecraft.net/{digest[:2]}/{digest}",
+                  store / "objects" / digest[:2] / digest,
+                  digest,
+              ))
+          print("assets to check:", len(asset_jobs))
+          missing = [job for job in asset_jobs if not job[1].exists()]
+          print("assets missing:", len(missing))
+          got = 0
+          with concurrent.futures.ThreadPoolExecutor(32) as pool:
+              for count in pool.map(lambda job: fetch(*job), missing):
+                  got += count
+          print(f"assets downloaded: {got}")
+          PY
+      - name: keep the game files for the next run
+        uses: actions/cache@v4
+        with:
+          path: |
+            game-files/libraries
+            game-files/assets
+          key: 26.3-files-${{ hashFiles('game-files/version.json') }}
+      - name: prepare the resources
+        working-directory: src
+        run: |
+          set -ex
+          cargo build -q -p sunrise-prepare
+          ./target/debug/sunrise-prepare --prepare --root . \
+            --version-json "$GAME_FILES/version.json" \
+            --client-jar "$GAME_FILES/client.jar" \
+            --libraries-dir "$GAME_FILES/libraries" \
+            --assets-dir "$GAME_FILES/assets" \
+            --server-jar "$GAME_FILES/server.jar" \
+            --progress json
+          ./target/debug/sunrise-prepare --check --root .
+          ls .local/sunrise-client/26.3 | head -n 20
+      - name: build the benchmark
+        working-directory: src
+        run: |
+          set -ex
+          cargo build --profile "${{ inputs.profile }}" -p sunrise-hot-paths-game
+          ls -l "target/${{ inputs.profile }}/sunrise-hot-paths-game"
+      - name: measure
+        working-directory: src
+        env:
+          VALGRIND: ${{ inputs.valgrind && 'valgrind' || 'none' }}
+        run: |
+          set -ex
+          label="${{ inputs.profile }}-${{ inputs.source_ref }}"
+          python3 tools/hot_paths.py measure \
+            --game "target/${{ inputs.profile }}/sunrise-hot-paths-game" \
+            --resources .local/sunrise-client/26.3 \
+            --out hot-paths.json \
+            --only "${{ inputs.only }}" \
+            --count-samples "${{ inputs.count_samples }}" \
+            --wall-samples "${{ inputs.wall_samples }}" \
+            --commit "$label" \
+            --host "github-ubuntu-${{ runner.arch }}" \
+            --valgrind "$VALGRIND"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          run = json.loads(pathlib.Path("hot-paths.json").read_text())
+          print(f"## hot paths · `{run['commit']}` · {run['host']} · {run['cpu']}\n")
+          metrics = run["metrics"]
+          names = sorted({key.rsplit(".", 1)[0] for key in metrics})
+          print("| workload | operations | per operation: " + " | ".join(["instructions", "allocations", "wall ns"]) + " |")
+          print("|---|---|---:|---:|---:|")
+          for name in names:
+              row = run["workloads"].get(name, {})
+              cells = []
+              for metric in ("instructions", "allocations", "wall_ns"):
+                  values = metrics.get(f"{name}.{metric}") or []
+                  cells.append(f"{sum(values) / len(values):.4g}" if values else "—")
+              print(f"| `{name}` | {row.get('operations', '—')} | " + " | ".join(cells) + " |")
+          if run.get("notes"):
+              print("\nnotes: " + "; ".join(run["notes"]))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hot-paths-${{ inputs.profile }}-${{ inputs.only }}
+          path: src/hot-paths.json
+          if-no-files-found: error
