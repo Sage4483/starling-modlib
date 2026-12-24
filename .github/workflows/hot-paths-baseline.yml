@@ -1,8 +1,8 @@
 name: hot-paths-baseline
 # The engine's tick hot paths, measured on a clean checkout: builds `sunrise-hot-paths-game`,
 # prepares 26.3 resources from Mojang's own files, and runs `tools/hot_paths.py measure` so a
-# before/after pair needs no desktop Rust machine. Nothing here patches the tree: it is the
-# engine as the tag has it, which is what an optimization is compared against.
+# before/after pair needs no desktop Rust machine. The only patch it applies is the workloads
+# file in this repository: what is measured is the engine the tag has.
 #
 # Per-run cost: the game build dominates (fast profile, ThinLTO only in `release`); the
 # libraries and asset store are cached, so only the first run pays for them.
@@ -30,6 +30,13 @@ on:
       wall_samples:
         description: "samples per workload for wall time"
         default: "3"
+      annotate:
+        description: "also list the functions inside the measured regions (callgrind_annotate)"
+        type: boolean
+        default: true
+      annotate_only:
+        description: "workload prefixes the function list covers (keep it one small workload)"
+        default: "server.tick.arrows_128"
 jobs:
   measure:
     runs-on: ubuntu-latest
@@ -37,6 +44,7 @@ jobs:
     env:
       GAME_FILES: ${{ github.workspace }}/game-files
     steps:
+      - uses: actions/checkout@v4
       - name: swap
         run: |
           set -e
@@ -60,6 +68,11 @@ jobs:
           mkdir -p src && tar xzf /tmp/src.tar.gz -C src --strip-components=1
           test -f src/tools/hot_paths.py
           test -f src/crates/sunrise-hot-paths-game/Cargo.toml
+          # The workloads this repository adds to the benchmark: measurement only, no engine code.
+          for patch in hot-paths-*.patch; do
+            test -f "$patch" || continue
+            (cd src && patch -p1 --batch < "../$patch")
+          done
           git -C src init -q . 2>/dev/null || true
           echo "SOURCE_SHA=$(git -C src rev-parse --short HEAD 2>/dev/null || echo none)" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
@@ -226,8 +239,29 @@ jobs:
           if run.get("notes"):
               print("\nnotes: " + "; ".join(run["notes"]))
           PY
+      - name: which functions
+        if: inputs.annotate
+        working-directory: src
+        run: |
+          set -ex
+          mkdir -p /tmp/annot/game
+          # The same flags `tools/hot_paths.py` uses, so only the measured regions are counted;
+          # `--only` keeps every other workload's setup out of the run.
+          SUNRISE_HOT_PATHS=/tmp/annot/workloads.jsonl \
+          SUNRISE_HOT_PATHS_ONLY="${{ inputs.annotate_only }}" \
+            valgrind --tool=callgrind --instr-atstart=no --dump-instr=no \
+              --collect-jumps=no --cache-sim=no --branch-sim=no \
+              --callgrind-out-file=/tmp/annot/callgrind.out \
+              "target/${{ inputs.profile }}/sunrise-hot-paths-game" \
+              --resources .local/sunrise-client/26.3 --game-dir /tmp/annot/game \
+              > /tmp/annot/game.log 2>&1 || tail -n 40 /tmp/annot/game.log
+          callgrind_annotate --threshold=99.5 --inclusive=no /tmp/annot/callgrind.out \
+            > annotate.txt 2>/dev/null || cg_annotate /tmp/annot/callgrind.out > annotate.txt
+          head -n 60 annotate.txt
       - uses: actions/upload-artifact@v4
         with:
           name: hot-paths-${{ inputs.profile }}-${{ inputs.only }}
-          path: src/hot-paths.json
+          path: |
+            src/hot-paths.json
+            src/annotate.txt
           if-no-files-found: error

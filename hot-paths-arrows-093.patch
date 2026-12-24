@@ -1,0 +1,45 @@
+--- a/crates/sunrise-gameplay/src/game/runtime/hot_paths/ticks.rs
++++ b/crates/sunrise-gameplay/src/game/runtime/hot_paths/ticks.rs
+@@ -34,6 +34,42 @@
+                 self.hot_tick_region(recorder, name, ticks, ticks * count, true)?;
+             }
+         }
++        // A projectile's tick asks the world what it flies through; with mobs under the flight
++        // path that question has entities to answer with. The arrows cross the level for the
++        // whole region, so the operation count stays what the name says.
++        for (name, count, radius, ticks) in [("server.tick.arrows_128", 128, 4, 60)] {
++            if recorder.wants(name) {
++                self.hot_level(4, radius)?;
++                self.hot_mobs(count, radius)?;
++                self.hot_arrows(count, radius)?;
++                self.hot_tick_region(recorder, name, ticks, ticks * count, false)?;
++                let alive = self.common.entities.projectiles.len();
++                if alive < count as usize {
++                    return Err(format!("{name}: {alive} of {count} arrows still fly").into());
++                }
++            }
++        }
++        Ok(())
++    }
++
++    /// `count` arrows in flight above the mobs, without gravity: drag alone slows them and the
++    /// floor is well below, so they are still flying at the end of the region.
++    pub(super) fn hot_arrows(&mut self, count: u64, radius: i32) -> Result<()> {
++        let mut places = LegacyRandom::new(20261213);
++        let low = -radius * 16 + 4;
++        let (launch, span) = (40, (radius * 2 + 1) * 16 - 8);
++        let y = FLOOR + 6;
++        for _ in 0..count {
++            let x = low + places.next_int_bound(launch)?;
++            let z = low + places.next_int_bound(span)?;
++            self.hot_command(&format!(
++                "summon minecraft:arrow {x}.5 {y}.5 {z}.5 {{NoGravity:1b,Motion:[0.35,0.0,0.0]}}"
++            ))?;
++        }
++        let summoned = self.common.entities.projectiles.len();
++        if summoned as u64 != count {
++            return Err(format!("{summoned} of {count} arrows were summoned").into());
++        }
+         Ok(())
+     }
+ 
