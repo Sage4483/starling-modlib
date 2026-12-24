@@ -16,14 +16,35 @@
              let pos = [
                  f.core.position.x.floor() as i32,
                  f.core.position.y.floor() as i32,
-@@ -452,3 +454,29 @@
+@@ -452,3 +454,51 @@
  use sunrise_gameplay_common::game::entity_common::EntityCommonGameExt1 as _;
  
  use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
 +
++/// TEMPORARY (sand-trace build only): one counter per dimension, bumped once per
++/// level tick, so every event carries the tick ordinal it happened in.
++static SAND_TICKS: [std::sync::atomic::AtomicU64; 4] = [
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++];
++
 +/// TEMPORARY (sand-trace build only): one CSV row per falling-block event, so a
 +/// sand duper's copies can be followed from spawn through the portal to landing.
 +impl crate::game::ServerGame<'_> {
++    /// The tick ordinal of the level being ticked, one counter per dimension.
++    fn sand_dim_slot(&self) -> usize {
++        match self.common.dim {
++            Dim::Overworld => 0,
++            Dim::Nether => 1,
++            Dim::End => 2,
++            _ => 3,
++        }
++    }
++    pub(in crate::game) fn sand_tick_bump(&self) {
++        SAND_TICKS[self.sand_dim_slot()].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    }
 +    pub(in crate::game) fn sand_trace(&self, kind: &str, id: u32, p: Vec3, v: Vec3) {
 +        use std::io::Write as _;
 +        use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,8 +56,9 @@
 +            Dim::End => "end",
 +            _ => "other",
 +        };
++        let tick = SAND_TICKS[self.sand_dim_slot()].load(Ordering::Relaxed);
 +        let line = format!(
-+            "{seq},{kind},{id},{dim},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\n",
++            "{seq},{kind},{id},{dim},{tick},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\n",
 +            p.x, p.y, p.z, v.x, v.y, v.z
 +        );
 +        println!("SANDTRACE {line}");
@@ -121,3 +143,13 @@
                              // Portal arrivals rebuild the platform with drops enabled.
                              self.with_level(|b, level, ticks| {
                                  b.destroy_block(
+--- a/crates/sunrise-gameplay/src/game/world/level_tick.rs
++++ b/crates/sunrise-gameplay/src/game/world/level_tick.rs
+@@ -19,6 +19,7 @@
+             for &step in *steps {
+                 match step {
+                     LegacyStep::PrepareLevel => {
++                        self.sand_tick_bump();
+                         span("mods_joins_flush", || self.native_joins_flush(false, 0));
+                         span("share_spawn_conditions", || self.share_spawn_conditions());
+                         sunrise_sim::mobs::sulfur_cube::set_tnt_explodes(
