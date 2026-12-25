@@ -1,0 +1,153 @@
+--- a/crates/sunrise-mod-vocab/src/content/mod_settings.rs
++++ b/crates/sunrise-mod-vocab/src/content/mod_settings.rs
+@@ -139,6 +139,18 @@
+ 
+ impl std::error::Error for SettingAccessError {}
+ 
++/// A folder whose file names are a choice's options, read again each time the page is built
++/// rather than once at registration: a file dropped into the folder is in the list the next
++/// time the page opens, with no restart.
++#[derive(Clone, Debug, PartialEq)]
++#[derive(sunrise_mod_api_macros::Wire)]
++pub struct FolderChoice {
++    /// The folder, relative to the game's instance directory.
++    pub folder: String,
++    /// The extensions a file must have to be listed, lower case and without the dot.
++    pub extensions: Vec<String>,
++}
++
+ /// A setting a mod registers with `Registrar::register_setting`: its key (unique within the
+ /// mod), the translation keys of its label and tooltip, and what it is.
+ #[derive(Clone, Debug, PartialEq)]
+@@ -154,6 +166,9 @@
+     pub tooltip: Option<String>,
+     /// What it is, with its default.
+     pub kind: SettingKind,
++    /// When set on a choice, its options are this folder's file names, read when the row is
++    /// built: the value's index points into that list, not into the registered options.
++    pub live_folder: Option<FolderChoice>,
+ }
+ 
+ /// Why a setting was refused at registration.
+@@ -224,9 +239,24 @@
+             label: label.into(),
+             tooltip: None,
+             kind,
++            live_folder: None,
+         }
+     }
+ 
++    /// Shows the files in `folder` (under the game's instance directory, with one of
++    /// `extensions`) as this choice's options, read again each time the row is built.
++    pub fn live_folder<E: Into<String>>(
++        mut self,
++        folder: impl Into<String>,
++        extensions: impl IntoIterator<Item = E>,
++    ) -> Self {
++        self.live_folder = Some(FolderChoice {
++            folder: folder.into(),
++            extensions: extensions.into_iter().map(Into::into).collect(),
++        });
++        self
++    }
++
+     /// An on/off setting.
+     pub fn toggle(key: impl Into<String>, label: impl Into<String>, default: bool) -> Self {
+         Self::new(key, label, SettingKind::Toggle { default })
+@@ -307,9 +337,11 @@
+         match &self.kind {
+             SettingKind::Toggle { .. } => Ok(()),
+             SettingKind::Choice { options, default } => {
++                // A live list's options come from a folder, so its registered options are only
++                // a fallback and need not hold the default.
+                 if options.iter().any(String::is_empty) {
+                     Err(SettingError::EmptyLabel)
+-                } else if *default >= options.len() {
++                } else if *default >= options.len() && self.live_folder.is_none() {
+                     Err(SettingError::InvalidChoice)
+                 } else {
+                     Ok(())
+@@ -358,7 +390,8 @@
+             (SettingKind::Choice { options, .. }, Some(text)) => text
+                 .parse::<usize>()
+                 .ok()
+-                .filter(|index| *index < options.len())
++                // A live list's length is the folder's, not the registered options'.
++                .filter(|index| self.live_folder.is_some() || *index < options.len())
+                 .map(SettingValue::Choice),
+             (SettingKind::Range { min, max, .. }, Some(text)) => text
+                 .parse::<f64>()
+@@ -382,8 +415,9 @@
+     pub fn store(&self, value: SettingValue) -> Option<String> {
+         let text = match (&self.kind, value) {
+             (SettingKind::Toggle { .. }, SettingValue::Toggle(on)) => on.to_string(),
++            // A live list's length is the folder's, not the registered options'.
+             (SettingKind::Choice { options, .. }, SettingValue::Choice(index))
+-                if index < options.len() =>
++                if self.live_folder.is_some() || index < options.len() =>
+             {
+                 index.to_string()
+             }
+--- a/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/native_hooks/mod_client.rs
+@@ -2501,7 +2501,7 @@
+                 key: spec.key.clone(),
+                 label: spec.label.clone(),
+                 tooltip: spec.tooltip.clone(),
+-                value: ui_setting_value(spec, self.live_setting(owner, spec)),
++                value: page_setting_value(spec, self.live_setting(owner, spec)),
+                 category: mod_api::__private::setting_category(mod_id, &spec.key)
+                     .map(str::to_owned),
+                 visible_when: mod_api::__private::setting_visibility(mod_id, &spec.key).map(
+@@ -2653,6 +2653,51 @@
+     }
+ }
+ 
++/// A row's value, with a choice over a folder's files read now: the page is built again each
++/// time it opens, so a file dropped into the folder is in the list without a restart.
++pub(in crate::game) fn page_setting_value(
++    spec: &mod_api::SettingSpec,
++    value: mod_api::SettingValue,
++) -> NativeSettingValue {
++    let value = ui_setting_value(spec, value);
++    let Some(live) = spec.live_folder.as_ref() else {
++        return value;
++    };
++    let NativeSettingValue::Choice { index, .. } = value else {
++        return value;
++    };
++    let dir = sunrise_gameplay_common::game::option_paths::game_dir().join(&live.folder);
++    let mut names: Vec<String> = Vec::new();
++    if let Ok(entries) = std::fs::read_dir(&dir) {
++        for entry in entries.flatten() {
++            let path = entry.path();
++            if !path.is_file() {
++                continue;
++            }
++            let extension = path
++                .extension()
++                .and_then(|extension| extension.to_str())
++                .map(str::to_ascii_lowercase);
++            let listed = extension.is_some_and(|ext| live.extensions.iter().any(|want| *want == ext));
++            if !listed {
++                continue;
++            }
++            if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
++                names.push(stem.to_owned());
++            }
++        }
++    }
++    names.sort();
++    if names.is_empty() {
++        names.push("—".to_owned());
++    }
++    let index = index.min(names.len() - 1);
++    NativeSettingValue::Choice {
++        options: names,
++        index,
++    }
++}
++
+ pub(in crate::game) fn ui_setting_value(
+     spec: &mod_api::SettingSpec,
+     value: mod_api::SettingValue,
