@@ -97,6 +97,7 @@ jobs:
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-remove-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-dead-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/menu-click-093.patch"
+          patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/backed-menu-click-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/mod-mirror-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/fake-target-093.patch"
           patch -p1 -l --fuzz=3 --forward --batch --no-backup-if-mismatch -i "$GITHUB_WORKSPACE/bot-interact-093.patch"

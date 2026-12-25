@@ -1,0 +1,51 @@
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/packets_server.rs
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/packets_server.rs
+@@ -360,11 +360,11 @@
+             {
+                 return false;
+             }
+-            if open.slots == Slots::Native
+-                && open.owned_slots().is_none()
+-                && open.mod_type.is_some()
+-                && !guest.spectator()
+-            {
++            if open.slots == Slots::Native && open.owned_slots().is_none() && !guest.spectator() {
++                // A backed native menu takes its clicks through the places, never the menu's
++                // own vector: that copy is dropped on close, so a move there would copy items.
++                let backed = self.menu_has_backed_places(guest.uuid, p.container);
++                let module = open.mod_type.is_some();
+                 // Display menus do not move items unless their slots were explicitly backed.
+                 if let Some(applied) = self.place_menu_click(
+                     guest.uuid,
+@@ -375,8 +375,12 @@
+                 ) {
+                     return applied;
+                 }
+-                self.reply_predicted_menu_click(conn, p, Vec::new());
+-                return true;
++                if backed || module {
++                    self.reply_predicted_menu_click(conn, p, Vec::new());
++                    return true;
++                }
++                // A mod's plain chest-style menu with nothing backed (no mod type) takes
++                // ordinary moves on its own vector, as a bot container's slots do.
+             }
+         }
+         if let Some(applied) = self
+--- a/crates/sunrise-gameplay/src/game/modding/native_menu_places.rs
++++ b/crates/sunrise-gameplay/src/game/modding/native_menu_places.rs
+@@ -192,6 +192,14 @@
+         backed.places.get(n).copied()
+     }
+ 
++    /// Whether `window`'s container slots are backed by a mod's places (`menu_back_slots`):
++    /// those take their clicks through the places, never the menu's own moves.
++    pub(in crate::game) fn menu_has_backed_places(&self, uuid: u128, window: i32) -> bool {
++        self.native_conn(uuid)
++            .and_then(|conn| self.menu_places_of(conn))
++            .is_some_and(|(backed, ..)| backed == window)
++    }
++
+     /// The backing of `conn`'s menu: its window, how many slots and the locked hotbar slot.
+     pub fn menu_places_of(&self, conn: u32) -> Option<(i32, usize, Option<usize>)> {
+         let backed = self.active_menu_places(conn)?;
