@@ -2,26 +2,39 @@ diff --git a/crates/starling-platform/src/autofill.rs b/crates/starling-platform
 new file mode 100644
 --- /dev/null
 +++ b/crates/starling-platform/src/autofill.rs
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,192 @@
 +//! 自动补全：合成台、玩家 2×2、切石机的输入格，点一下就用手上的同类物品补满。
 +//!
 +//! A container hook like the sort button: it draws next to it and only takes a click inside
 +//! its own rect. Filling only ever tops up a slot that already holds something — the mod
 +//! never guesses what goes into an empty grid slot.
++//!
++//! 补料是一步一步的：从来源格拿起整堆、放进输入格、放不下的原路放回，每一步之后都核对
++//! “输入格 + 背包 + 光标”的总量没有变。某一步服务端不认，就把手上的东西点回来源格然后
++//! 停下，绝不留半截状态——半截状态关闭界面时会被服务端退回背包，正是刷物品的来源。
 +
 +use sunrise_platform::containers::{Button, Click, Container, ContainerHooks, Role, SlotId};
 +use sunrise_platform::hooks::{self, Hooks};
 +use sunrise_platform::hud::Canvas;
-+use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::time::Instant;
 +
 +const WIDTH: f32 = 44.0;
 +const HEIGHT: f32 = 14.0;
 +const MARGIN: f32 = 4.0;
 +/// The sort button's width, so this one sits left of it.
 +const SORT_W: f32 = 36.0;
++/// 两次绘制隔了这么久，就是另一次打开的界面：开关与记忆都从头开始。
++const SESSION_GAP_MS: u64 = 800;
 +
-+/// Whether the switch is on; once on, every drop of an input stack is topped up again.
++/// Whether the switch is on. 关一次界面再开就是关着的：记忆不跨界面。
 +static ON: AtomicBool = AtomicBool::new(false);
++static LAST_DRAW_MS: AtomicU64 = AtomicU64::new(0);
++
++fn now_ms() -> u64 {
++    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++    START.get_or_init(Instant::now).elapsed().as_millis() as u64
++}
 +
 +pub static HOOKS: Filler = Filler;
 +
@@ -40,6 +53,11 @@ new file mode 100644
 +        if button != Button::Left {
 +            return false;
 +        }
++        // 这个界面没有输入格：按钮不画，也不认这个点击（否则在箱子、熔炉里点同一片
++        // 空白会把开关悄悄翻掉，看起来就是“开关失效”）。
++        if inputs(c).is_empty() {
++            return false;
++        }
 +        let (x, y) = c.cursor();
 +        let panel = c.panel();
 +        let left = panel.width - SORT_W - WIDTH - MARGIN * 2.0;
@@ -54,7 +72,28 @@ new file mode 100644
 +        true
 +    }
 +
++    /// 合成把输入格用掉一部分之后，松手就补满；开关关着、手上还拿着东西时不动。
++    /// 空了的格子不补：那是玩家自己把材料收走了。
++    fn release(&self, c: &mut dyn Container, _slot: Option<SlotId>, button: Button) -> bool {
++        if button != Button::Left || !ON.load(Ordering::Relaxed) || c.carried().is_some() {
++            return false;
++        }
++        let short = inputs(c)
++            .into_iter()
++            .any(|s| c.stack(s).is_some_and(|st| st.count > 0 && st.count < st.max));
++        if short {
++            fill(c);
++        }
++        false
++    }
++
 +    fn draw(&self, c: &dyn Container, canvas: &mut dyn Canvas) {
++        let now = now_ms();
++        let last = LAST_DRAW_MS.swap(now, Ordering::Relaxed);
++        if now.saturating_sub(last) > SESSION_GAP_MS {
++            // 上一次绘制是另一个界面：关闭过的界面不带记忆，重新打开重新开始。
++            ON.store(false, Ordering::Relaxed);
++        }
 +        if inputs(c).is_empty() {
 +            return;
 +        }
@@ -87,45 +126,68 @@ new file mode 100644
 +        .collect()
 +}
 +
++/// How much of `kind` the screen shows: input slots, inventory, hotbar and the cursor.
++fn total_of(c: &dyn Container, kind: u64) -> u32 {
++    let on_screen = c
++        .slots()
++        .into_iter()
++        .filter_map(|s| c.stack(s.id))
++        .filter(|st| st.kind == kind)
++        .map(|st| st.count)
++        .sum::<u32>();
++    on_screen
++        + c.carried()
++            .filter(|st| st.kind == kind)
++            .map_or(0, |st| st.count)
++}
++
 +/// Tops every input stack up to its maximum from the inventory.
 +fn fill(c: &mut dyn Container) {
 +    if c.carried().is_some() {
 +        return;
 +    }
-+    let inputs = inputs(c);
-+    let sources = sources(c);
-+    let mut guard = 0;
-+    for slot in inputs {
-+        loop {
-+            let Some(have) = c.stack(slot) else {
-+                break;
-+            };
-+            if have.count >= have.max {
-+                break;
-+            }
-+            let Some(from) = sources.iter().copied().find(|s| {
-+                c.stack(*s)
-+                    .is_some_and(|st| st.kind == have.kind && st.count > 0)
-+            }) else {
-+                break;
-+            };
-+            guard += 1;
-+            if guard > 256 {
-+                return;
-+            }
-+            if !c.click(slot, Click::Pick { right: false }) {
-+                return;
-+            }
-+            if !c.click(from, Click::Pick { right: false }) {
-+                let _ = c.click(slot, Click::Pick { right: false });
-+                return;
-+            }
-+            // Whatever would not fit goes back where it came from.
-+            let _ = c.click(slot, Click::Pick { right: false });
-+            if c.carried().is_some() {
-+                return;
-+            }
++    for slot in inputs(c) {
++        fill_one(c, slot);
++        if c.carried().is_some() {
++            return;
 +        }
++    }
++}
++
++/// One input slot, one move at a time: take the source stack, put it in, put the rest back
++/// where it came from. Every move is checked against the count on the screen, and a move the
++/// server doesn't take is undone before anything else happens.
++fn fill_one(c: &mut dyn Container, slot: SlotId) {
++    let Some(have) = c.stack(slot) else {
++        return;
++    };
++    if have.count == 0 || have.count >= have.max {
++        return;
++    }
++    let Some(from) = sources(c).into_iter().find(|s| {
++        *s != slot
++            && c.stack(*s)
++                .is_some_and(|st| st.kind == have.kind && st.count > 0)
++    }) else {
++        return;
++    };
++    let before = total_of(c, have.kind);
++    // ① 拿起来源格整堆
++    if !c.click(from, Click::Pick { right: false }) {
++        return;
++    }
++    if c.carried().is_none() {
++        return;
++    }
++    // ② 放进输入格；放不下的留在手上
++    let placed = c.click(slot, Click::Pick { right: false });
++    // ③ 余数原路放回来源格
++    if c.carried().is_some() {
++        let _ = c.click(from, Click::Pick { right: false });
++    }
++    // 服务端不认，或者总量已经不对：点回去了就停，不再接着搬下一个格。
++    if !placed || c.carried().is_some() || total_of(c, have.kind) != before {
++        return;
 +    }
 +}
 +
