@@ -1,0 +1,124 @@
+--- a/crates/sunrise-sim/src/projectiles.rs
++++ b/crates/sunrise-sim/src/projectiles.rs
+@@ -603,6 +603,12 @@
+         velocity
+     }
+     fn targets(&self) -> &[(Who, Aabb)];
++    /// Traverse only the candidates whose box may meet `area`: every caller drops what lies
++    /// outside it, so a source that can narrow the walk returns the same hits for less work.
++    /// The default walks them all.
++    fn visit_targets_in(&self, _area: Aabb, visit: impl FnMut(TargetCandidate)) {
++        self.visit_targets(visit);
++    }
+     /// Traverse live entity candidates without allocating; defaults to `targets()` for stubs.
+     fn visit_targets(&self, mut visit: impl FnMut(TargetCandidate)) {
+         for (idx, &(who, bounds)) in self.targets().iter().enumerate() {
+@@ -1748,7 +1754,7 @@
+         let owner = self.collision_owner();
+         let left_owner = self.left_owner;
+         let mut nearest = NearestHit::new();
+-        w.visit_targets(|c| {
++        w.visit_targets_in(search_area, |c| {
+             if !left_owner && owner.is_some_and(|o| w.owner_tree_contains(o, c.who)) {
+                 return;
+             }
+@@ -2213,7 +2219,7 @@
+         let owner = self.collision_owner();
+         let left_owner = self.left_owner;
+         let mut nearest = NearestHit::new();
+-        w.visit_targets(|c| {
++        w.visit_targets_in(search_area, |c| {
+             if !left_owner && owner.is_some_and(|o| w.owner_tree_contains(o, c.who)) {
+                 return;
+             }
+--- a/crates/sunrise-sim/src/entities/arrows/flight.rs
++++ b/crates/sunrise-sim/src/entities/arrows/flight.rs
+@@ -5,6 +5,12 @@
+ /// Live entity targets queried by `AbstractArrow` without allocating a snapshot vector.
+ pub trait ArrowTargets {
+     fn visit(&self, visit: impl FnMut(TargetCandidate));
++    /// Traverse only the candidates whose box may meet `area`. Both arrow sweeps drop every
++    /// candidate outside `area` themselves, so a source that can narrow the walk returns the
++    /// same hits for less work; the default walks them all.
++    fn visit_in(&self, _area: Aabb, visit: impl FnMut(TargetCandidate)) {
++        self.visit(visit);
++    }
+     fn owner_tree_contains(&self, owner: Who, candidate: Who) -> bool {
+         candidate == owner
+     }
+@@ -632,7 +638,7 @@
+         // ThrownTrident.findHitEntities wraps the singleton ProjectileUtil.getEntityHitResult.
+         if self.trident() {
+             let mut nearest = NearestHit::new();
+-            targets.visit(|c| {
++            targets.visit_in(area, |c| {
+                 if !left_owner && owner.is_some_and(|o| targets.owner_tree_contains(o, c.who)) {
+                     return;
+                 }
+@@ -646,7 +652,7 @@
+             }
+             return;
+         }
+-        targets.visit(|c| {
++        targets.visit_in(area, |c| {
+             if !c.bounds.intersects(area) || self.st.pierced.contains(&c.who) {
+                 return;
+             }
+--- a/crates/sunrise-gameplay/src/game/mobs/creatures/projectile_targets_server.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/creatures/projectile_targets_server.rs
+@@ -55,6 +55,10 @@
+         self.game
+             .visit_projectile_targets(self.query, self.extra_projectiles, visit);
+     }
++    fn visit_targets_in(&self, area: Aabb, visit: impl FnMut(TargetCandidate)) {
++        self.game
++            .visit_projectile_targets_in(self.query, Some(area), self.extra_projectiles, visit);
++    }
+     fn owner_tree_contains(&self, owner: Who, candidate: Who) -> bool {
+         self.game.in_same_vehicle_tree(owner, candidate)
+     }
+@@ -86,6 +90,10 @@
+         self.game
+             .visit_projectile_targets(self.query, self.extra_projectiles, visit);
+     }
++    fn visit_in(&self, area: Aabb, visit: impl FnMut(TargetCandidate)) {
++        self.game
++            .visit_projectile_targets_in(self.query, Some(area), self.extra_projectiles, visit);
++    }
+     fn owner_tree_contains(&self, owner: Who, candidate: Who) -> bool {
+         self.game.in_same_vehicle_tree(owner, candidate)
+     }
+@@ -913,6 +921,17 @@
+         &self,
+         query: TargetQuery,
+         extra_projectiles: &[TargetCandidate],
++        visit: impl FnMut(TargetCandidate),
++    ) {
++        self.visit_projectile_targets_in(query, None, extra_projectiles, visit);
++    }
++    /// The same walk, skipping the candidates whose box cannot meet `area`: `area` is the sweep
++    /// the caller tests every candidate against, so nothing outside it can become a hit.
++    pub(in crate::game) fn visit_projectile_targets_in(
++        &self,
++        query: TargetQuery,
++        area: Option<Aabb>,
++        extra_projectiles: &[TargetCandidate],
+         mut visit: impl FnMut(TargetCandidate),
+     ) {
+         let allows = |id: u32, default_no_physics: bool| {
+@@ -926,10 +945,14 @@
+                     .unwrap_or(default_no_physics)
+         };
+         for m in self.common.entities.mobs.iter() {
++            let bounds = m.bounds();
++            if area.is_some_and(|area| !area.intersects(bounds)) {
++                continue;
++            }
+             if m.can_be_hit_by_projectile() && (!query.skip_no_physics || !m.no_physics(None)) {
+                 visit(TargetCandidate {
+                     who: Who::Mob(m.core.id),
+-                    bounds: m.bounds(),
++                    bounds,
+                     position: m.core.position,
+                     order: TargetOrder::entity(m.core.position, m.core.join.get()),
+                 });
