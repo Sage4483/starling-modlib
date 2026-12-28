@@ -1,0 +1,16 @@
+diff --git a/crates/sunrise-sim/src/mobs/seen_grid.rs b/crates/sunrise-sim/src/mobs/seen_grid.rs
+--- a/crates/sunrise-sim/src/mobs/seen_grid.rs
++++ b/crates/sunrise-sim/src/mobs/seen_grid.rs
+@@ -6,8 +6,10 @@
+ use crate::fast_hash::FxHashMap;
+ use sunrise_core::geometry::{Aabb, Axis};
+ 
+-/// Width of a grid column, in blocks.
+-const CELL: f64 = 4.0;
++/// Width of a grid column, in blocks. One: a pen that holds a farm's whole population (a shulker
++/// farm's shulkers stand in a block or two) then covers a column per block, so a query answers
++/// with the few boxes beside the mover instead of every box in its 4-wide column.
++const CELL: f64 = 1.0;
+ 
+ /// Snapshot indices by the column holding each box's minimum corner.
+ #[derive(Default)]
