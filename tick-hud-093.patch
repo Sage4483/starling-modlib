@@ -1,0 +1,101 @@
+diff --git a/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs b/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs
+--- a/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs
++++ b/crates/sunrise-gameplay-common/src/game/native_hooks/mod_settings.rs
+@@ -278,6 +278,19 @@
+         Ok(self.live_setting(owner, spec))
+     }
+ 
++    /// A registered toggle's live value, found by its mod id and key, for the game's own reads
++    /// of a native mod's switch (MiniHUD's `tick_hud` line under the player list). `None` when
++    /// the mod is not loaded or registered no such toggle.
++    pub fn registered_toggle(&self, owner: &str, key: &str) -> Option<bool> {
++        let entry = mod_api::__private::settings()
++            .iter()
++            .find(|entry| entry.0 == owner && entry.1.key.as_str() == key)?;
++        match self.live_setting(entry.0, &entry.1) {
++            SettingValue::Toggle(on) => Some(on),
++            _ => None,
++        }
++    }
++
+     /// A registered setting's live value in the instance's shared store.
+     pub fn live_setting(&self, owner: &'static str, spec: &'static SettingSpec) -> SettingValue {
+         self.settings_store().value(owner, spec)
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/scoreboard/mod_client.rs b/crates/sunrise-client-gameplay/src/game/interface/scoreboard/mod_client.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/scoreboard/mod_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/scoreboard/mod_client.rs
+@@ -104,7 +104,55 @@
+             .tab_list
+             .0
+             .layout(&inputs, &self.client.gui.atlas.font);
++        let bottom = draws.iter().map(draw_bottom).max();
+         sunrise_client::hud_layout::paint(batch, &self.client.gui.atlas, &draws);
++        // MiniHUD's switch (`tick_hud`): the TPS and the tick's milliseconds, on one line under
++        // the list, where the corner's own text does not reach. Read every frame, so the numbers
++        // follow the server as it ticks.
++        if let Some(bottom) = bottom.filter(|_| self.tick_hud_on()) {
++            self.draw_tick_reading(batch, bottom);
++        }
++    }
++    /// Whether MiniHUD's `tick_hud` switch is on: its own mod page carries it (`minihud`).
++    fn tick_hud_on(&self) -> bool {
++        self.common
++            .registered_toggle("minihud", "tick_hud")
++            .unwrap_or(false)
++    }
++    /// `TPS 20.0  MSPT 12.3 ms` a line under the player list: the integrated server's smoothed
++    /// tick time, and the ticks a second it allows. A remote world tells no tick time, so the
++    /// line says so rather than a number that is not the server's.
++    fn draw_tick_reading(&self, batch: &mut HudBatch, below: i32) {
++        let line = match self.client.integrated.as_ref().map(|s| s.smoothed_tick_ms()) {
++            Some(mspt) if mspt > 0.0 => {
++                let tps = (1000.0 / mspt).min(20.0);
++                format!("TPS {tps:.1}  MSPT {mspt:.1} ms")
++            }
++            _ => "TPS --  MSPT --".to_owned(),
++        };
++        let font = &self.client.gui.atlas.font;
++        let width = font.width(&line) as i32;
++        let x = (batch.width as i32 - width) / 2;
++        // A list that fills the screen leaves no room under it; the line then holds the bottom
++        // edge instead of falling off it.
++        let y = (below + 2).min(batch.height as i32 - 11);
++        let draws = [
++            hud_layout::GuiDraw::Fill {
++                x0: x - 3,
++                y0: y - 1,
++                x1: x + width + 3,
++                y1: y + 9,
++                color: 0x66_00_00_00,
++            },
++            hud_layout::GuiDraw::Text {
++                text: sunrise_game_data::text::Text::literal(line),
++                x,
++                y,
++                color: 0xFFFF_FFFF,
++                shadow: true,
++            },
++        ];
++        hud_layout::paint(batch, &self.client.gui.atlas, &draws);
+     }
+     /// Advance the skin slots to a new frame with what the last one drew, and
+     /// store any finished skin downloads into the atlas.
+@@ -280,3 +328,18 @@
+ }
+ 
+ use sunrise_gameplay_common::game::integrated_common::IntegratedCommonGameExt1 as _;
++
++/// The lowest line a player-list draw call reaches, so MiniHUD's TPS line can sit under it: the
++/// list's own background and footer decide it, not a constant.
++fn draw_bottom(draw: &hud_layout::GuiDraw) -> i32 {
++    match draw {
++        hud_layout::GuiDraw::Sprite { y, h, .. } => y + h,
++        hud_layout::GuiDraw::AtlasSprite { y, h, .. } => y + h,
++        hud_layout::GuiDraw::Blit { y, h, .. } => y + h,
++        hud_layout::GuiDraw::Fill { y1, .. } => *y1,
++        hud_layout::GuiDraw::FillGradient { y1, .. } => *y1,
++        hud_layout::GuiDraw::Text { y, .. } => y + 9,
++        hud_layout::GuiDraw::Item { y, .. } => y + 16,
++        hud_layout::GuiDraw::Push(_) | hud_layout::GuiDraw::Pop => i32::MIN,
++    }
++}
