@@ -1,0 +1,545 @@
+--- a/crates/sunrise-sim/src/mobs/seen_grid.rs
++++ b/crates/sunrise-sim/src/mobs/seen_grid.rs
+@@ -6,18 +6,68 @@
+ use crate::fast_hash::FxHashMap;
+ use sunrise_core::geometry::{Aabb, Axis};
+ 
+-/// Width of a grid column, in blocks. One: a pen that holds a farm's whole population (a shulker
+-/// farm's shulkers stand in a block or two) then covers a column per block, so a query answers
+-/// with the few boxes beside the mover instead of every box in its 4-wide column.
++/// Width of a grid column, in blocks. One: a pen that holds a farm's whole population covers a
++/// column per block, so a query answers with the boxes beside the mover instead of a 4-wide
++/// column's.
+ const CELL: f64 = 1.0;
++/// Bins a column's boxes are filed under, per axis: x and z cut the column into sixteenths, y
++/// cuts the world into 16-block layers from [`Y_ORIGIN`].
++const BINS: usize = 16;
++/// The lowest block a level holds: y bin 0 starts here.
++const Y_ORIGIN: f64 = -64.0;
++/// `MayBlockMobs`: solid to a moving mob.
++pub const SOLID: u8 = 1;
++/// `Seen::pushable`: a box a mob pushes.
++pub const PUSHABLE: u8 = 2;
++/// A group's words: the three axes' bins, the solid members, the pushable members.
++const STRIDE: usize = 3 * BINS + 2;
++const SLOT_SOLID: usize = 3 * BINS;
++const SLOT_PUSHABLE: usize = 3 * BINS + 1;
++/// The members a column needs before its bins repay the build.
++const MASK_THRESHOLD: usize = 64;
++
++/// Which members a query asks for.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Mark {
++    /// Every member, in snapshot order.
++    All,
++    /// The members filed [`SOLID`], plus every member of a column too small to have bins.
++    Solid,
++    /// The members filed [`PUSHABLE`], plus the same small columns whole.
++    Pushable,
++}
++
++/// One column of the grid: the snapshot indices filed there, and the bins that answer for them
++/// when there are enough to be worth it.
++#[derive(Default)]
++struct Column {
++    /// Snapshot indices, ascending.
++    slots: Vec<u32>,
++    /// Set words per group of 64 members: for each axis the bins the member's box lies in, and
++    /// the member's solid/pushable flags. Built by a rebuild, dropped by an update: a member
++    /// leaving shifts every later member's bit.
++    bins: Option<Vec<u64>>,
++}
+ 
+ /// Snapshot indices by the column holding each box's minimum corner.
+ #[derive(Default)]
+ pub struct SeenGrid {
+-    cells: FxHashMap<(i32, i32), Vec<u32>>,
+-    /// Recycled cell vectors kept across [`Self::rebuild`] calls to avoid per-tick allocations.
++    cells: FxHashMap<(i32, i32), Column>,
++    /// Recycled column vectors kept across [`Self::rebuild`] calls to avoid per-tick allocations.
+     free_lists: Vec<Vec<u32>>,
+     cell_of: Vec<(i32, i32)>,
++    /// The boxes of the entries, one array per coordinate: the bins are built from these, so a
++    /// query costs no per-box work beyond the words it reads.
++    min_x: Vec<f64>,
++    min_y: Vec<f64>,
++    min_z: Vec<f64>,
++    max_x: Vec<f64>,
++    max_y: Vec<f64>,
++    max_z: Vec<f64>,
++    /// The flags each entry was filed with ([`SOLID`], [`PUSHABLE`]).
++    flags: Vec<u8>,
++    /// Whether a rebuild filed flags: a grid that did not answers every mark as `All`.
++    marked: bool,
+     /// The widest box (along x or z) the grid has held: no box reaches
+     /// further than this past its minimum corner.
+     reach: f64,
+@@ -35,6 +85,33 @@
+ fn width(b: Aabb) -> f64 {
+     (b.max(Axis::X) - b.min(Axis::X)).max(b.max(Axis::Z) - b.min(Axis::Z))
+ }
++/// The bin of a column's x or z axis that holds `value`: the column is [`CELL`] wide, so one
++/// sixteenth of it is a bin. Values outside the column take the nearest bin.
++fn bin_xz(value: f64, origin: f64) -> usize {
++    let bin = ((value - origin) / CELL * BINS as f64).floor();
++    if bin.is_nan() {
++        return 0;
++    }
++    (bin as i64).clamp(0, (BINS - 1) as i64) as usize
++}
++/// The y bin holding `value`: 16 blocks from [`Y_ORIGIN`], the nearest bin outside.
++fn bin_y(value: f64) -> usize {
++    let bin = ((value - Y_ORIGIN) / 16.0).floor();
++    if bin.is_nan() {
++        return 0;
++    }
++    (bin as i64).clamp(0, (BINS - 1) as i64) as usize
++}
++/// The members whose box lies in any of bins `lo..=hi` of one axis.
++fn axis_word(words: &[u64], base: usize, lo: usize, hi: usize) -> u64 {
++    let mut word = 0u64;
++    let mut bin = lo;
++    while bin <= hi {
++        word |= words[base + bin];
++        bin += 1;
++    }
++    word
++}
+ 
+ /// The multiset of widths in a retained projection.
+ pub struct SnapshotWidths(BTreeMap<u64, usize>);
+@@ -74,25 +151,25 @@
+         Some(())
+     }
+ }
+-
+ impl SeenGrid {
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn assert_same_projection(&self, expected: &Self) {
+         assert_eq!(self.cell_of, expected.cell_of, "snapshot columns");
+         assert_eq!(self.reach.to_bits(), expected.reach.to_bits(), "grid reach");
+         assert_eq!(self.entries, expected.entries, "grid entry override");
+-        for (at, slots) in self.cells.iter().filter(|(_, slots)| !slots.is_empty()) {
+-            assert_eq!(Some(slots), expected.cells.get(at), "grid column {at:?}");
++        for (at, column) in self.cells.iter().filter(|(_, c)| !c.slots.is_empty()) {
++            assert_eq!(
++                Some(&column.slots),
++                expected.cells.get(at).map(|c| &c.slots),
++                "grid column {at:?}"
++            );
+         }
+         assert_eq!(
+-            self.cells
+-                .values()
+-                .filter(|slots| !slots.is_empty())
+-                .count(),
++            self.cells.values().filter(|c| !c.slots.is_empty()).count(),
+             expected
+                 .cells
+                 .values()
+-                .filter(|slots| !slots.is_empty())
++                .filter(|c| !c.slots.is_empty())
+                 .count(),
+             "occupied grid columns"
+         );
+@@ -107,22 +184,73 @@
+     /// Replaces the grid's contents with `boxes` while reusing the hash map,
+     /// `cell_of` buffer, and pooled cell vectors across ticks.
+     pub fn rebuild(&mut self, boxes: impl Iterator<Item = Aabb>) {
+-        for (_, mut list) in self.cells.drain() {
+-            list.clear();
+-            self.free_lists.push(list);
++        self.rebuild_marked(boxes.map(|b| (b, 0)));
++    }
++    /// [`Self::rebuild`] with the flags each box is filed under ([`SOLID`], [`PUSHABLE`]): a
++    /// column of [`MASK_THRESHOLD`] members or more then answers [`Self::candidates_marked`]
++    /// by its bins, so a query never builds a box the mark rules out.
++    pub fn rebuild_marked(&mut self, boxes: impl Iterator<Item = (Aabb, u8)>) {
++        for (_, mut column) in self.cells.drain() {
++            column.slots.clear();
++            column.bins = None;
++            self.free_lists.push(column.slots);
+         }
+         self.cell_of.clear();
++        self.min_x.clear();
++        self.min_y.clear();
++        self.min_z.clear();
++        self.max_x.clear();
++        self.max_y.clear();
++        self.max_z.clear();
++        self.flags.clear();
+         self.reach = 0.0;
+         self.entries = 0;
+-        for (i, b) in boxes.enumerate() {
++        self.marked = true;
++        for (i, (b, flags)) in boxes.enumerate() {
+             let at = corner(b);
+             self.reach = self.reach.max(width(b));
+             let free = &mut self.free_lists;
+-            self.cells
+-                .entry(at)
+-                .or_insert_with(|| free.pop().unwrap_or_default())
+-                .push(i as u32);
++            let column = self.cells.entry(at).or_insert_with(|| Column {
++                slots: free.pop().unwrap_or_default(),
++                bins: None,
++            });
++            column.slots.push(i as u32);
+             self.cell_of.push(at);
++            self.min_x.push(b.min(Axis::X));
++            self.min_y.push(b.min(Axis::Y));
++            self.min_z.push(b.min(Axis::Z));
++            self.max_x.push(b.max(Axis::X));
++            self.max_y.push(b.max(Axis::Y));
++            self.max_z.push(b.max(Axis::Z));
++            self.flags.push(flags);
++        }
++        let Self {
++            cells,
++            min_x,
++            min_y,
++            min_z,
++            max_x,
++            max_y,
++            max_z,
++            flags,
++            ..
++        } = self;
++        for (at, column) in cells.iter_mut() {
++            if column.slots.len() < MASK_THRESHOLD {
++                column.bins = None;
++                continue;
++            }
++            column.bins = Some(build_bins(
++                *at,
++                &column.slots,
++                min_x,
++                min_y,
++                min_z,
++                max_x,
++                max_y,
++                max_z,
++                flags,
++            ));
+         }
+     }
+     /// The widest box and the entries it has, for a grid of part of its entries that must meet
+@@ -146,23 +274,37 @@
+         self.reach = self.reach.max(width(b));
+         let at = corner(b);
+         let old = std::mem::replace(&mut self.cell_of[i], at);
++        if i < self.min_x.len() {
++            self.min_x[i] = b.min(Axis::X);
++            self.min_y[i] = b.min(Axis::Y);
++            self.min_z[i] = b.min(Axis::Z);
++            self.max_x[i] = b.max(Axis::X);
++            self.max_y[i] = b.max(Axis::Y);
++            self.max_z[i] = b.max(Axis::Z);
++        }
+         if old == at {
++            // The bins still hold the box the entry left: a query must not read them.
++            if let Some(column) = self.cells.get_mut(&at) {
++                column.bins = None;
++            }
+             return;
+         }
+-        if let Some(list) = self.cells.get_mut(&old)
+-            && let Ok(k) = list.binary_search(&(i as u32))
+-        {
+-            list.remove(k);
++        if let Some(column) = self.cells.get_mut(&old) {
++            column.bins = None;
++            if let Ok(k) = column.slots.binary_search(&(i as u32)) {
++                column.slots.remove(k);
++            }
+         }
+         let free = &mut self.free_lists;
+-        let list = self
+-            .cells
+-            .entry(at)
+-            .or_insert_with(|| free.pop().unwrap_or_default());
+-        let idx = match list.binary_search(&(i as u32)) {
++        let column = self.cells.entry(at).or_insert_with(|| Column {
++            slots: free.pop().unwrap_or_default(),
++            bins: None,
++        });
++        column.bins = None;
++        let idx = match column.slots.binary_search(&(i as u32)) {
+             Ok(k) | Err(k) => k,
+         };
+-        list.insert(idx, i as u32);
++        column.slots.insert(idx, i as u32);
+     }
+     /// Reset cell search reach to the widest bound in the current projection.
+     pub fn reset_reach(&mut self, widths: &SnapshotWidths) {
+@@ -176,6 +318,11 @@
+     /// columns than the grid has entries (at least 64), or is not finite:
+     /// scan them all.
+     pub fn candidates(&self, area: Aabb, out: &mut Vec<u32>) -> bool {
++        self.candidates_marked(area, out, Mark::All)
++    }
++    /// [`Self::candidates`] of the entries filed `mark`. A grid built by [`Self::rebuild`]
++    /// carries no flags, so every mark answers as `All`: the caller tests each box anyway.
++    pub fn candidates_marked(&self, area: Aabb, out: &mut Vec<u32>, mark: Mark) -> bool {
+         out.clear();
+         // A box meets `area` only if its minimum corner is below area.max
+         // and within `reach` (plus a margin for rounding) of area.min.
+@@ -195,36 +342,157 @@
+         if nx < 1 || nz < 1 || nx.saturating_mul(nz) > max_cells {
+             return false;
+         }
+-        let mut slices = [&[][..]; 16];
+-        let mut num_slices = 0;
+-        let mut overflow = false;
++        let mark = if self.marked { mark } else { Mark::All };
++        let mut binned = false;
+         for x in lo.0..=hi.0 {
+             for z in lo.1..=hi.1 {
+-                if let Some(list) = self.cells.get(&(x, z))
+-                    && !list.is_empty()
+-                {
+-                    if num_slices < slices.len() {
+-                        slices[num_slices] = list.as_slice();
+-                        num_slices += 1;
+-                    } else {
+-                        overflow = true;
+-                        out.extend_from_slice(list);
++                if let Some(column) = self.cells.get(&(x, z)) {
++                    if column.bins.is_some() {
++                        binned = true;
+                     }
+                 }
+             }
+         }
+-        if overflow {
+-            for s in &slices[..num_slices] {
+-                out.extend_from_slice(s);
++        if !binned {
++            // Every column is small: read their lists, merged in snapshot order.
++            let mut slices = [&[][..]; 16];
++            let mut num_slices = 0;
++            let mut overflow = false;
++            for x in lo.0..=hi.0 {
++                for z in lo.1..=hi.1 {
++                    if let Some(column) = self.cells.get(&(x, z)) {
++                        if !column.slots.is_empty() {
++                            if num_slices < slices.len() {
++                                slices[num_slices] = column.slots.as_slice();
++                                num_slices += 1;
++                            } else {
++                                overflow = true;
++                                out.extend_from_slice(&column.slots);
++                            }
++                        }
++                    }
++                }
+             }
+-            out.sort_unstable();
++            if overflow {
++                for s in &slices[..num_slices] {
++                    out.extend_from_slice(s);
++                }
++                out.sort_unstable();
++                return true;
++            }
++            merge_slices(&slices[..num_slices], out);
+             return true;
+         }
+-        merge_slices(&slices[..num_slices], out);
++        // A dense column answers by its bins; a thin one answers with all of it, which is a
++        // superset of the mark the caller asked for.
++        for x in lo.0..=hi.0 {
++            for z in lo.1..=hi.1 {
++                let Some(column) = self.cells.get(&(x, z)) else {
++                    continue;
++                };
++                match &column.bins {
++                    Some(bins) => visit_bins(bins, &column.slots, area, (x, z), mark, out),
++                    None => out.extend_from_slice(&column.slots),
++                }
++            }
++        }
++        out.sort_unstable();
+         true
+     }
+ }
+ 
++/// The set words of one column's members, 64 members to a group: for each axis the bins each
++/// member's box lies in, then the member's flags.
++#[allow(clippy::too_many_arguments)]
++fn build_bins(
++    at: (i32, i32),
++    slots: &[u32],
++    min_x: &[f64],
++    min_y: &[f64],
++    min_z: &[f64],
++    max_x: &[f64],
++    max_y: &[f64],
++    max_z: &[f64],
++    flags: &[u8],
++) -> Vec<u64> {
++    let groups = (slots.len() + 63) / 64;
++    let mut words = vec![0u64; groups * STRIDE];
++    let origin_x = at.0 as f64 * CELL;
++    let origin_z = at.1 as f64 * CELL;
++    for (member, &slot) in slots.iter().enumerate() {
++        let s = slot as usize;
++        let base = (member / 64) * STRIDE;
++        let bit = 1u64 << (member % 64);
++        let mut bin = bin_xz(min_x[s], origin_x);
++        let last = bin_xz(max_x[s], origin_x);
++        while bin <= last {
++            words[base + bin] |= bit;
++            bin += 1;
++        }
++        let mut bin = bin_y(min_y[s]);
++        let last = bin_y(max_y[s]);
++        while bin <= last {
++            words[base + BINS + bin] |= bit;
++            bin += 1;
++        }
++        let mut bin = bin_xz(min_z[s], origin_z);
++        let last = bin_xz(max_z[s], origin_z);
++        while bin <= last {
++            words[base + 2 * BINS + bin] |= bit;
++            bin += 1;
++        }
++        let flag = flags.get(s).copied().unwrap_or(0);
++        if flag & SOLID != 0 {
++            words[base + SLOT_SOLID] |= bit;
++        }
++        if flag & PUSHABLE != 0 {
++            words[base + SLOT_PUSHABLE] |= bit;
++        }
++    }
++    words
++}
++
++/// The members of the column whose bins `area` reaches, in the order `slots` keeps them.
++fn visit_bins(
++    words: &[u64],
++    slots: &[u32],
++    area: Aabb,
++    at: (i32, i32),
++    mark: Mark,
++    out: &mut Vec<u32>,
++) {
++    let origin_x = at.0 as f64 * CELL;
++    let origin_z = at.1 as f64 * CELL;
++    let (x0, x1) = (
++        bin_xz(area.min(Axis::X), origin_x),
++        bin_xz(area.max(Axis::X), origin_x),
++    );
++    let (y0, y1) = (bin_y(area.min(Axis::Y)), bin_y(area.max(Axis::Y)));
++    let (z0, z1) = (
++        bin_xz(area.min(Axis::Z), origin_z),
++        bin_xz(area.max(Axis::Z), origin_z),
++    );
++    let groups = words.len() / STRIDE;
++    for group in 0..groups {
++        let base = group * STRIDE;
++        let mut possible = axis_word(words, base, x0, x1)
++            & axis_word(words, base + BINS, y0, y1)
++            & axis_word(words, base + 2 * BINS, z0, z1);
++        match mark {
++            Mark::All => {}
++            Mark::Solid => possible &= words[base + SLOT_SOLID],
++            Mark::Pushable => possible &= words[base + SLOT_PUSHABLE],
++        }
++        while possible != 0 {
++            let member = group * 64 + possible.trailing_zeros() as usize;
++            if let Some(&slot) = slots.get(member) {
++                out.push(slot);
++            }
++            possible &= possible - 1;
++        }
++    }
++}
++
+ fn merge_2(s0: &[u32], s1: &[u32], out: &mut Vec<u32>) {
+     out.reserve(s0.len() + s1.len());
+     let (mut i, mut j) = (0, 0);
+@@ -533,7 +801,7 @@
+             .map(|i| boxed(0.5 + (i % 4) as f64 * 0.1, 64.0, 0.5, 0.6))
+             .collect();
+         let mut grid = SeenGrid::new(crowded.iter().copied()).answering_as((10.0, 500));
+-        let original_cap = grid.cells.values().next().unwrap().capacity();
++        let original_cap = grid.cells.values().next().unwrap().slots.capacity();
+         assert!(original_cap >= 80);
+ 
+         // Rebuild into a different, smaller column: the drained vector is reused (a fresh one
+@@ -545,7 +813,7 @@
+         grid.rebuild(shifted.iter().copied());
+         let fresh = SeenGrid::new(shifted.iter().copied());
+         assert_eq!(grid.bounds(), fresh.bounds());
+-        let reused_cap = grid.cells.values().next().unwrap().capacity();
++        let reused_cap = grid.cells.values().next().unwrap().slots.capacity();
+         assert_eq!(reused_cap, original_cap);
+ 
+         let mut got = Vec::new();
+--- a/crates/sunrise-sim/src/mobs/living.rs
++++ b/crates/sunrise-sim/src/mobs/living.rs
+@@ -943,7 +943,9 @@
+         // near the mover instead of every solid in the level. It answers ascending, the order
+         // the solid list keeps. A grid that cannot answer this area falls back to the list.
+         let mut near = Vec::new();
+-        if w.others_grid.is_some_and(|g| g.candidates(area, &mut near)) {
++        if w.others_grid.is_some_and(|g| {
++            g.candidates_marked(area, &mut near, super::seen_grid::Mark::Solid)
++        }) {
+             for i in near {
+                 let s = &w.others[i as usize];
+                 if !s.may_block_mobs() {
+--- a/crates/sunrise-sim/src/mobs/world.rs
++++ b/crates/sunrise-sim/src/mobs/world.rs
+@@ -763,9 +763,9 @@
+                 .and_then(|mut p| p.pop())
+                 .unwrap_or_default()
+         });
+-        let indexed = self
+-            .others_grid
+-            .is_some_and(|grid| grid.candidates(area, &mut buf));
++        let indexed = self.others_grid.is_some_and(|grid| {
++            grid.candidates_marked(area, &mut buf, super::seen_grid::Mark::Pushable)
++        });
+         if indexed {
+             NearIter {
+                 others: self.others,
+--- a/crates/sunrise-gameplay/src/game/mobs/creatures/borrowed_tick_server.rs
++++ b/crates/sunrise-gameplay/src/game/mobs/creatures/borrowed_tick_server.rs
+@@ -428,7 +428,16 @@
+         keep.clear();
+         keep.resize(original_len, true);
+         let mut grid = std::mem::take(&mut self.common.creatures.seen_grid);
+-        grid.rebuild(snapshot.iter().map(|s| s.bounds));
++        grid.rebuild_marked(snapshot.iter().map(|s| {
++                        let mut flags = 0u8;
++                        if s.may_block_mobs() {
++                            flags |= sunrise_sim::mobs::seen_grid::SOLID;
++                        }
++                        if s.pushable {
++                            flags |= sunrise_sim::mobs::seen_grid::PUSHABLE;
++                        }
++                        (s.bounds, flags)
++                    }));
+         // Snapshot slots stay stable when the owning list changes order.
+         let mut positions: Vec<Option<usize>> = Vec::new();
+         let mut index = std::mem::take(&mut self.common.creatures.seen_index);
+@@ -1878,7 +1887,16 @@
+                             solid_slots.push(slot as u32);
+                         }
+                     }
+-                    grid.rebuild(snapshot.iter().map(|s| s.bounds));
++                    grid.rebuild_marked(snapshot.iter().map(|s| {
++                        let mut flags = 0u8;
++                        if s.may_block_mobs() {
++                            flags |= sunrise_sim::mobs::seen_grid::SOLID;
++                        }
++                        if s.pushable {
++                            flags |= sunrise_sim::mobs::seen_grid::PUSHABLE;
++                        }
++                        (s.bounds, flags)
++                    }));
+                     baseline = None;
+                     recording |= allow_recording && stand_cut.is_some();
+                     if recording
