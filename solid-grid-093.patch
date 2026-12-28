@@ -1,0 +1,48 @@
+diff --git a/crates/sunrise-sim/src/mobs/living.rs b/crates/sunrise-sim/src/mobs/living.rs
+--- a/crates/sunrise-sim/src/mobs/living.rs
++++ b/crates/sunrise-sim/src/mobs/living.rs
+@@ -938,10 +938,33 @@
+             },
+             Some(area),
+         );
++        // The tick's position grid answers with the boxes beside `area` (4-wide columns,
++        // widened by the widest box it holds), so a farm of hundreds of shulkers costs the few
++        // near the mover instead of every solid in the level. It answers ascending, the order
++        // the solid list keeps. A grid that cannot answer this area falls back to the list.
++        let mut near = Vec::new();
++        if w.others_grid.is_some_and(|g| g.candidates(area, &mut near)) {
++            for i in near {
++                let s = &w.others[i as usize];
++                if !s.may_block_mobs() {
++                    continue;
++                }
++                let c = s.solid_candidate();
++                if solids.accepts(&c, || None) {
++                    boxes.push(c.bounds);
++                }
++            }
++            return boxes;
++        }
+         match w.others_solid {
+             Some(slots) => {
+                 for &i in slots {
+-                    let c = w.others[i as usize].solid_candidate();
++                    let s = &w.others[i as usize];
++                    // `Solids::accepts` tests the area first, and the box alone answers that.
++                    if !area.intersects(s.bounds) {
++                        continue;
++                    }
++                    let c = s.solid_candidate();
+                     if solids.accepts(&c, || None) {
+                         boxes.push(c.bounds);
+                     }
+@@ -949,6 +972,9 @@
+             }
+             None => {
+                 for s in w.others.iter().filter(|s| s.may_block_mobs()) {
++                    if !area.intersects(s.bounds) {
++                        continue;
++                    }
+                     let c = s.solid_candidate();
+                     if solids.accepts(&c, || None) {
+                         boxes.push(c.bounds);
