@@ -492,19 +492,41 @@
                  if !s.may_block_mobs() {
 --- a/crates/sunrise-sim/src/mobs/world.rs
 +++ b/crates/sunrise-sim/src/mobs/world.rs
-@@ -763,9 +763,9 @@
-                 .and_then(|mut p| p.pop())
-                 .unwrap_or_default()
+@@ -757,6 +757,14 @@
+     /// The other mobs whose boxes may meet `area` (callers test the boxes),
+     /// in snapshot order: through the grid when there is one, else all.
+     pub(crate) fn others_near(&self, area: Aabb) -> NearIter<'_> {
++        self.others_near_marked(area, super::seen_grid::Mark::All)
++    }
++    /// [`Self::others_near`] of the boxes a push moves (`Seen::pushable`): the grid hands back
++    /// fewer of them, and the caller still tests every box it gets.
++    pub(crate) fn others_near_pushable(&self, area: Aabb) -> NearIter<'_> {
++        self.others_near_marked(area, super::seen_grid::Mark::Pushable)
++    }
++    fn others_near_marked(&self, area: Aabb, mark: super::seen_grid::Mark) -> NearIter<'_> {
+         let mut buf = NEAR_BUF_POOL.with(|pool| {
+             pool.try_borrow_mut()
+                 .ok()
+@@ -765,7 +773,7 @@
          });
--        let indexed = self
--            .others_grid
+         let indexed = self
+             .others_grid
 -            .is_some_and(|grid| grid.candidates(area, &mut buf));
-+        let indexed = self.others_grid.is_some_and(|grid| {
-+            grid.candidates_marked(area, &mut buf, super::seen_grid::Mark::Pushable)
-+        });
++            .is_some_and(|grid| grid.candidates_marked(area, &mut buf, mark));
          if indexed {
              NearIter {
                  others: self.others,
+--- a/crates/sunrise-sim/src/mobs/ai.rs
++++ b/crates/sunrise-sim/src/mobs/ai.rs
+@@ -4004,7 +4004,7 @@
+     {
+         targets.push((Who::Player, p.passenger, None));
+     }
+-    for o in w.others_near(bounds) {
++    for o in w.others_near_pushable(bounds) {
+         if o.id != m.core.id && o.alive && o.pushable && o.bounds.intersects(bounds) {
+             targets.push((Who::Mob(o.id), o.passenger, None));
+         }
 --- a/crates/sunrise-gameplay/src/game/mobs/creatures/borrowed_tick_server.rs
 +++ b/crates/sunrise-gameplay/src/game/mobs/creatures/borrowed_tick_server.rs
 @@ -428,7 +428,16 @@
