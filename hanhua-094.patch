@@ -1,0 +1,53 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index a9911a94..b6f19af8 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -1987,7 +1987,7 @@ impl Launcher {
+                     &mut ui,
+                     &mut self.targets,
+                     [w - 318.0, h - 38.0, 92.0, 28.0],
+-                    "News",
++                    "消息",
+                     Action::News,
+                     false,
+                 );
+@@ -3621,14 +3621,14 @@ impl Launcher {
+         ui.draw_theme_background(0.0, 0.0, w, h, &theme);
+         let width = (w - 48.0).min(680.0);
+         let x = (w - width) * 0.5;
+-        ui.text(Face::SemiBold, 24.0, x, 26.0, my3_text(), "News");
++        ui.text(Face::SemiBold, 24.0, x, 26.0, my3_text(), "消息");
+         const LINE: f32 = 21.0;
+         let (top, bottom) = (70.0, h - 14.0);
+         let inner = width - 40.0;
+         ui.set_clip(Some([0.0, top, w, (bottom - top).max(1.0)]));
+         let mut y = top - news.scroll;
+         if news.items.is_empty() {
+-            let none = "No news yet. New messages show here after the next start.";
++            let none = "暂无消息。下次启动后，新消息会显示在这里。";
+             ui.text(Face::Regular, 14.0, x, y + 6.0, my3_muted(), none);
+         }
+         for (index, item) in news.items.iter().enumerate() {
+@@ -3702,7 +3702,7 @@ impl Launcher {
+             ui,
+             &mut self.targets,
+             close,
+-            "Close",
++            "关闭",
+             Action::Dismiss,
+             false,
+         );
+@@ -3758,11 +3758,11 @@ impl Launcher {
+         let row = y + height - 64.0;
+         let Some((label, _, host)) = &notice.link else {
+             let ok = [x + 22.0, row, inner, 44.0];
+-            button(ui, &mut self.targets, ok, "OK", Action::Dismiss, true);
++            button(ui, &mut self.targets, ok, "好的", Action::Dismiss, true);
+             return;
+         };
+         let ok = [x + 22.0, row, 84.0, 44.0];
+-        button(ui, &mut self.targets, ok, "OK", Action::Dismiss, false);
++        button(ui, &mut self.targets, ok, "好的", Action::Dismiss, false);
+         let wide = (ui.measure(Face::SemiBold, 15.0, label) + 44.0).min(inner - 94.0);
+         let open = [x + 22.0 + inner - wide, row, wide, 44.0];
+         button(ui, &mut self.targets, open, label, Action::OpenNotice, true);
