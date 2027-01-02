@@ -229,7 +229,8 @@ jobs:
         working-directory: starling
         env:
           MODS: ${{ inputs.mods }}
-          SUNRISE_GAME_BUILD_ID: 4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef
+          # 与官方 0.9.4 原包一致，别用 0.9.2 的旧 build
+          SUNRISE_GAME_BUILD_ID: e8f7d1528fd3384287110e52b62f770e0bae0df6
         run: |
           set -e
           packages=()
@@ -256,12 +257,26 @@ jobs:
           RUSTFLAGS: -C prefer-dynamic
           # The release this source tree is: the store's builds.json lists it, so the store serves
           # libraries for this APK and its Compile works.
-          SUNRISE_ANDROID_BUILD_COMMIT: 4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef
+          SUNRISE_ANDROID_BUILD_COMMIT: 3cf55a429c71ea39875625da14b68be9862d769e
         run: |
           set -e
           python3 packaging/android/build_apk.py --abi arm64-v8a --profile fast
           ls -l target/android/*.apk
           unzip -l target/android/starling-*.apk | grep -c "assets/native-libs" || true
+          # 别让 build id 悄悄漂回 0.9.2 的旧值：官方 0.9.4 原包里是 e8f7d152 / 3cf55a42
+          python3 - <<'PY'
+          import glob, zipfile
+          apk = glob.glob("target/android/starling-*.apk")[0]
+          z = zipfile.ZipFile(apk)
+          blob = b"".join(z.read(n) for n in z.namelist()
+                          if n.startswith("lib/arm64-v8a/") and n.endswith(".so"))
+          game, commit, old = (b"e8f7d1528fd3384287110e52b62f770e0bae0df6",
+                               b"3cf55a429c71ea39875625da14b68be9862d769e",
+                               b"4dd63858a1eba1ab8d52d0f5d8912eeff2ea14ef")
+          gb, ac, bb = blob.count(game), blob.count(commit), blob.count(old)
+          print("game build", gb, "apk commit", ac, "old 0.9.2 build", bb)
+          assert gb and ac and not bb, "build id drifted off the official 0.9.4 values"
+          PY
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.diag && !inputs.patch_only }}
         with:
