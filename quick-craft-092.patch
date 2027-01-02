@@ -195,7 +195,7 @@
          if spawn_egg {
              let hit = self
 --- a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs	2026-12-31 03:54:01.000000000 +0800
-+++ b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs	2027-01-02 12:47:44.849319051 +0800
++++ b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs	2027-01-02 13:01:03.597979671 +0800
 @@ -97,6 +97,13 @@
      pub machine: MenuOwner<Option<(i32, Box<Menu>)>>,
  }
@@ -249,7 +249,7 @@
          let name = &self
              .res
              .facts()
-@@ -2576,6 +2600,163 @@
+@@ -2576,6 +2600,165 @@
  
  use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
  
@@ -334,11 +334,13 @@
 +            let each = total / count;
 +            let extra = total % count;
 +            for (i, slot) in slots.iter().enumerate() {
-+                // A stack never grows past a full stack, whatever the average says.
-+                let want = (each + u32::from((i as u32) < extra)).min(64);
 +                let Some(have) = menu.slot(*slot).cloned() else {
 +                    continue;
 +                };
++                // A stack never grows past the item's own limit (16 for an ender
++                // pearl, 1 for a tool), whatever the average says.
++                let cap = self.common.max_stack(&have);
++                let want = (each + u32::from((i as u32) < extra)).min(cap);
 +                if have.count >= want {
 +                    continue;
 +                }
