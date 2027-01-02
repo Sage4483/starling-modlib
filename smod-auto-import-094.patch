@@ -1,0 +1,335 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
+index 1dd8e87..e70dd28 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
+@@ -1369,11 +1369,330 @@ fn folder_ids_on(off: &BTreeSet<String>) -> BTreeSet<String> {
+         .collect()
+ }
+ 
++/// Starling: pull libraries compiled by the external "Smod Compiler" app from its shared folder
++/// into [`NATIVE_LIBS`] before the game opens them. Strictly per build: only `<smod-build>/<own build>/`
++/// is read, the `.so` hash and its NUL-terminated identity literal are verified against `own`, and
++/// its matching `.smod` package is unpacked beside the library and placed in the game's folder.
++/// Works identically in every Starling package with this patch regardless of the APK's commit.
++fn auto_import_compiled_libraries() {
++    if !loads_store_builds() {
++        return;
++    }
++    let Some(own) = own_build() else {
++        return;
++    };
++    let abi = releases::process_abi();
++    let root = std::path::Path::new("/storage/emulated/0/smod-build").join(own);
++    let Ok(mods_iter) = std::fs::read_dir(&root) else {
++        return;
++    };
++    let game_dir = ClientGame::game_dir();
++    let game_pkg_dir = game_dir.join(sunrise_client::mod_list::NATIVE_DIR);
++    let target_libs = native_libs();
++    let abi_text = abi.to_string();
++
++    for mod_entry in mods_iter.flatten() {
++        if !mod_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
++            continue;
++        }
++        let Ok(vers_iter) = std::fs::read_dir(mod_entry.path()) else {
++            continue;
++        };
++        for ver_entry in vers_iter.flatten() {
++            if !ver_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
++                continue;
++            }
++            let Ok(files_iter) = std::fs::read_dir(ver_entry.path()) else {
++                continue;
++            };
++            for file_entry in files_iter.flatten() {
++                let json_path = file_entry.path();
++                if json_path.extension().is_none_or(|ext| ext != "json") {
++                    continue;
++                }
++                let Some(meta) = std::fs::read_to_string(&json_path)
++                    .ok()
++                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
++                else {
++                    continue;
++                };
++                if meta["build"].as_str() != Some(own)
++                    || meta["abi"].as_str() != Some(abi_text.as_str())
++                {
++                    continue;
++                }
++                let (Some(id_s), Some(ver_s), Some(lib_s), Some(sha_s), Some(job_s)) = (
++                    meta["id"].as_str(),
++                    meta["version"].as_str(),
++                    meta["library"].as_str(),
++                    meta["sha256"].as_str(),
++                    meta["job"].as_str(),
++                ) else {
++                    continue;
++                };
++                let id = id_s.to_owned();
++                let version = ver_s.to_owned();
++                let library = lib_s.to_owned();
++                let job = job_s.to_owned();
++                if !store::plain_file(&library)
++                    || !library.starts_with("lib")
++                    || !library.ends_with(".so")
++                    || !store::plain_file(&job)
++                {
++                    continue;
++                }
++                let src_dir = json_path
++                    .parent()
++                    .map(std::path::Path::to_path_buf)
++                    .unwrap_or_else(|| root.clone());
++                let so_path = src_dir.join(format!("{job}.so"));
++                if !so_path.is_file() {
++                    continue;
++                }
++                let Some(actual_sha) = file_sha256(&so_path) else {
++                    continue;
++                };
++                if actual_sha != sha_s {
++                    log::warn!(
++                        "Starling auto-import: {id} {version} skipped (.so sha256 mismatch)"
++                    );
++                    continue;
++                }
++                // Find the exact identity string literal (NUL-terminated) stamped inside the .so,
++                // checked with the official parser for this build, id and version.
++                let Ok(bytes) = std::fs::read(&so_path) else {
++                    continue;
++                };
++                let identity = bytes
++                    .split(|b| *b == 0)
++                    .filter(|s| (32..=512).contains(&s.len()))
++                    .filter_map(|s| std::str::from_utf8(s).ok())
++                    .find(|s| {
++                        sunrise_mod_package::library_identity::LibraryIdentity::parse(s)
++                            .is_some_and(|li| {
++                                li.build == own && li.id == id && li.version == version
++                            })
++                    })
++                    .map(str::to_owned);
++                let Some(identity) = identity else {
++                    log::warn!(
++                        "Starling auto-import: {id} {version} skipped (identity inside .so does not match build {own})"
++                    );
++                    continue;
++                };
++
++                // Already in place? Skip without touching files on every game start.
++                let target_so = target_libs.join(&library);
++                let unpacked_pkg = target_libs.join(PACKAGES).join(&id);
++                if file_sha256(&target_so).as_deref() == Some(actual_sha.as_str())
++                    && unpacked_pkg.join("sunrise-mod.toml").is_file()
++                    && target_libs.join(store::RECORD).is_file()
++                {
++                    continue;
++                }
++
++                // Locate the matching .smod package (beside the .so as <job>.smod first, else game folder).
++                let source_sha = meta["source_sha256"].as_str().unwrap_or("");
++                let mut found: Option<(PathBuf, sunrise_mod_package::index::native::Bundle)> = None;
++                let side_smod = json_path.with_extension("smod");
++                if side_smod.is_file()
++                    && let Some(side_sha) = file_sha256(&side_smod)
++                    && (source_sha.is_empty() || side_sha == source_sha)
++                    && let Ok(bundle) = sunrise_mod_package::index::native::Bundle::read(&side_smod)
++                    && bundle.manifest.id == id
++                    && bundle.manifest.version.to_string() == version
++                {
++                    found = Some((side_smod, bundle));
++                }
++                if found.is_none()
++                    && let Ok(entries) = std::fs::read_dir(&game_pkg_dir)
++                {
++                    for entry in entries.flatten() {
++                        let p = entry.path();
++                        if p.extension().is_none_or(|ext| ext != "smod") {
++                            continue;
++                        }
++                        if !source_sha.is_empty() && file_sha256(&p).as_deref() != Some(source_sha)
++                        {
++                            continue;
++                        }
++                        if let Ok(bundle) = sunrise_mod_package::index::native::Bundle::read(&p)
++                            && bundle.manifest.id == id
++                            && bundle.manifest.version.to_string() == version
++                        {
++                            found = Some((p, bundle));
++                            break;
++                        }
++                    }
++                }
++                let Some((pkg_src, bundle)) = found else {
++                    log::warn!(
++                        "Starling auto library import: {id} {version} .so verified, but its .smod package was not found beside it or in {} (put the .smod there or in sunrise-native-mods)",
++                        game_pkg_dir.display()
++                    );
++                    continue;
++                };
++
++                // 1. Copy the real .so into native-libs (never a link; loader refuses links).
++                let _ = std::fs::create_dir_all(&target_libs);
++                let tmp_so = target_libs.join(format!(".{library}.part"));
++                if std::fs::copy(&so_path, &tmp_so).is_ok() {
++                    if std::fs::rename(&tmp_so, &target_so).is_err() {
++                        let _ = std::fs::copy(&so_path, &target_so);
++                    }
++                    let _ = std::fs::remove_file(&tmp_so);
++                }
++
++                // 2. Unpack the whole .smod beside the libraries (replacing old version's folder).
++                let _ = std::fs::remove_dir_all(&unpacked_pkg);
++                if std::fs::create_dir_all(&unpacked_pkg).is_err() {
++                    continue;
++                }
++                let mut unpack_ok = true;
++                for (name, content) in &bundle.files {
++                    let inside = std::path::Path::new(name.as_str());
++                    let plain = !name.contains('\\')
++                        && inside.components().count() > 0
++                        && inside
++                            .components()
++                            .all(|c| matches!(c, std::path::Component::Normal(_)));
++                    if !plain {
++                        unpack_ok = false;
++                        break;
++                    }
++                    let to = unpacked_pkg.join(inside);
++                    if let Some(parent) = to.parent()
++                        && std::fs::create_dir_all(parent).is_err()
++                    {
++                        unpack_ok = false;
++                        break;
++                    }
++                    if std::fs::write(&to, content.as_slice()).is_err() {
++                        unpack_ok = false;
++                        break;
++                    }
++                }
++                if !unpack_ok {
++                    log::warn!("Starling auto-import: could not unpack {id} package files");
++                    continue;
++                }
++
++                // 3. Merge native-mods.json and build.json, keeping every other mod's rows.
++                let record_path = target_libs.join(store::RECORD);
++                let mut record: serde_json::Value = std::fs::read_to_string(&record_path)
++                    .ok()
++                    .and_then(|t| serde_json::from_str(&t).ok())
++                    .filter(|v: &serde_json::Value| v.is_object())
++                    .unwrap_or_else(|| serde_json::json!({"libraries": []}));
++                let mut rows: Vec<serde_json::Value> = record["libraries"]
++                    .as_array()
++                    .map(|arr| {
++                        arr.iter()
++                            .filter(|row| row["mod"].as_str() != Some(id.as_str()))
++                            .cloned()
++                            .collect()
++                    })
++                    .unwrap_or_default();
++                rows.push(serde_json::json!({
++                    "file": &library,
++                    "sha256": &actual_sha,
++                    "mod": &id,
++                    "identity": identity.as_str(),
++                }));
++                record["libraries"] = serde_json::Value::Array(rows);
++                let tmp_rec = record_path.with_extension("json.part");
++                if std::fs::write(&tmp_rec, record.to_string()).is_ok() {
++                    let _ = std::fs::rename(&tmp_rec, &record_path);
++                }
++
++                let build_json_path = target_libs.join("build.json");
++                let mut about: serde_json::Value = std::fs::read_to_string(&build_json_path)
++                    .ok()
++                    .and_then(|t| serde_json::from_str(&t).ok())
++                    .filter(|v: &serde_json::Value| v.is_object())
++                    .unwrap_or_else(|| serde_json::json!({}));
++                about["build"] = serde_json::Value::String(own.to_owned());
++                let mut mods_arr: Vec<serde_json::Value> = about["mods"]
++                    .as_array()
++                    .map(|arr| {
++                        arr.iter()
++                            .filter(|m| m["id"].as_str() != Some(id.as_str()))
++                            .cloned()
++                            .collect()
++                    })
++                    .unwrap_or_default();
++                mods_arr.push(serde_json::json!({"id": id.as_str(), "version": version.as_str()}));
++                about["mods"] = serde_json::Value::Array(mods_arr);
++                let _ = std::fs::write(&build_json_path, about.to_string());
++
++                // 4. Place the .smod into the game's folder and enable it (removes from disabled),
++                //    so native_libs_at_start sees opens subset of on and keeps it this very start.
++                if std::fs::create_dir_all(&game_pkg_dir).is_ok() {
++                    let dest_smod = game_pkg_dir.join(format!("{id}-{version}.smod"));
++                    let src_sha = file_sha256(&pkg_src);
++                    if file_sha256(&dest_smod) != src_sha {
++                        let _ = std::fs::copy(&pkg_src, &dest_smod);
++                    }
++                    if let Some(sm_sha) = src_sha {
++                        // Seed store-libs too so toggling other mods on the Mods page keeps this one.
++                        let cache = dir().join(STORE_LIBS);
++                        let _ = std::fs::create_dir_all(&cache);
++                        let job_name = store::job_of(&sm_sha, abi_text.as_str());
++                        let cache_so = cache.join(format!("{job_name}.so"));
++                        if file_sha256(&cache_so).as_deref() != Some(actual_sha.as_str()) {
++                            let _ = std::fs::copy(&target_so, &cache_so);
++                        }
++                        let cache_lib = store::Library {
++                            job: job_name.clone(),
++                            id: id.clone(),
++                            version: version.clone(),
++                            source: sm_sha,
++                            abi: abi_text.clone(),
++                            file: format!("{job_name}.so"),
++                            library: library.clone(),
++                            sha256: actual_sha.clone(),
++                            size: bytes.len() as u64,
++                            identity: identity.clone(),
++                            mods: Vec::new(),
++                            release: String::new(),
++                        };
++                        if let Ok(text) = serde_json::to_string(&cache_lib) {
++                            let _ = std::fs::write(cache.join(format!("{job_name}.json")), text);
++                        }
++                    }
++                    let mut list = sunrise_client::mod_list::ModList::load(&game_dir);
++                    if list.disabled.remove(&id) {
++                        let _ = list.save(&game_dir);
++                    }
++                }
++                log::info!(
++                    "Starling auto-import: {id} {version} ready in native-libs for build {own}"
++                );
++            }
++        }
++    }
++
++    // If every enabled mod has a library now, write sent.sha256 so the Mods page is happy too.
++    if let (Ok(sw), Ok(rec_text)) = (
++        store_wanted(),
++        std::fs::read_to_string(target_libs.join(store::RECORD)),
++    ) && let Ok(rec) = serde_json::from_str::<serde_json::Value>(&rec_text)
++        && let Some(rows) = rec["libraries"].as_array()
++    {
++        let present: BTreeSet<&str> = rows.iter().filter_map(|r| r["mod"].as_str()).collect();
++        if sw.mods.iter().all(|(_, w)| present.contains(w.id.as_str()))
++            && let Some(digest) = request_digest()
++        {
++            let _ = std::fs::write(target_libs.join(SENT), digest);
++        }
++    }
++}
+ /// At the start, before the game opens [`NATIVE_LIBS`] (sunrise-android's `native_libraries`):
+ /// made again when it holds a mod that is no longer in the folder or is off there. Only the Mods
+ /// page's switch made it again before, so a player who deleted a native mod (the launcher's
+ /// Installed page, a file manager) went on playing it until they cleared the app's data.
+ pub fn native_libs_at_start() {
++    auto_import_compiled_libraries();
+     let Some(opens) = native_libs_mods() else {
+         return;
+     };
