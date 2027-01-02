@@ -1,8 +1,6 @@
-diff --git a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
-index 0e607c87da..ac6a664f26 100644
---- a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
-+++ b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs
-@@ -514,6 +514,11 @@ impl crate::game::ClientGame<'_> {
+--- a/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-client-gameplay/src/game/blocks/stations/draw.rs	2027-01-02 12:47:24.600353005 +0800
+@@ -514,6 +514,11 @@
                  }
                  Kind::Merchant | Kind::Beacon | Kind::Cartography | Kind::Loom => {}
                  Kind::Stonecutter => {
@@ -14,11 +12,9 @@ index 0e607c87da..ac6a664f26 100644
                      let display = s.inputs[0].is_some() && !s.stone.recipes.is_empty();
                      let active = display && s.stone.recipes.len() > 12;
                      let offs = if active { ui.scroll } else { 0.0 };
-diff --git a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
-index ca2977fc8c..b43cbcadfa 100644
---- a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
-+++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
-@@ -232,6 +232,12 @@ impl crate::game::ClientGame<'_> {
+--- a/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs	2027-01-02 12:47:24.600353005 +0800
+@@ -232,6 +232,12 @@
              self.client.inv_clicks.skip_release();
              return true;
          }
@@ -31,7 +27,7 @@ index ca2977fc8c..b43cbcadfa 100644
          if self.is_redirecting_engine_click() {
              return self.station_widget_click(right);
          }
-@@ -386,6 +392,50 @@ impl crate::game::ClientGame<'_> {
+@@ -386,6 +392,50 @@
          allowed
      }
      /// The hovered slot and whether the cursor is outside the window.
@@ -82,11 +78,9 @@ index ca2977fc8c..b43cbcadfa 100644
      pub fn inventory_target(&self) -> (Option<usize>, bool) {
          let Some(r) = self.client.renderer.0.as_ref() else {
              return (None, false);
-diff --git a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
-index 02e99fa3c0..487e71a1f7 100644
---- a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
-+++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs
-@@ -239,6 +239,13 @@ impl crate::game::ClientGame<'_> {
+--- a/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-client-gameplay/src/game/interface/inventory_slots_client.rs	2027-01-02 12:47:24.601353003 +0800
+@@ -239,6 +239,13 @@
                          let inventory =
                              self.translate_with_fallback("container.inventory", "Inventory");
                          batch.text(atlas, &inventory, ox + 8.0, oy + 72.0, grey, false);
@@ -100,11 +94,9 @@ index 02e99fa3c0..487e71a1f7 100644
                      }
                  }
              }
-diff --git a/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs b/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs
-index f93a510468..4096e92668 100644
---- a/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs
-+++ b/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs
-@@ -124,6 +124,15 @@ impl Kind {
+--- a/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay-common/src/game/blocks/stations_common.rs	2027-01-02 12:47:24.601353003 +0800
+@@ -124,6 +124,15 @@
      }
  }
  
@@ -120,7 +112,7 @@ index f93a510468..4096e92668 100644
  pub struct Station {
      pub kind: Kind,
      pub pos: [i32; 3],
-@@ -172,6 +181,20 @@ impl Station {
+@@ -172,6 +181,20 @@
      pub fn new_kind(kind: Kind, pos: [i32; 3]) -> Self {
          Self::new(kind, pos)
      }
@@ -141,11 +133,9 @@ index f93a510468..4096e92668 100644
  }
  
  impl crate::game::CommonGame<'_> {
-diff --git a/crates/sunrise-gameplay/src/game/blocks/stations_server.rs b/crates/sunrise-gameplay/src/game/blocks/stations_server.rs
-index a80789a191..fb27ae6432 100644
---- a/crates/sunrise-gameplay/src/game/blocks/stations_server.rs
-+++ b/crates/sunrise-gameplay/src/game/blocks/stations_server.rs
-@@ -229,6 +229,18 @@ impl ServerGame<'_> {
+--- a/crates/sunrise-gameplay/src/game/blocks/stations_server.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/blocks/stations_server.rs	2027-01-02 12:47:24.601353003 +0800
+@@ -229,6 +229,18 @@
          self.give_levels(-cost);
      }
  
@@ -164,11 +154,9 @@ index a80789a191..fb27ae6432 100644
      /// Opens a workstation menu for the block; false when it is not one.
      pub(in crate::game) fn open_station(&mut self, pos: [i32; 3], name: &str) -> bool {
          let Some(kind) = Kind::from_block(name) else {
-diff --git a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
-index b2ab96abaf..87c6c9ed01 100644
---- a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
-+++ b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs
-@@ -165,6 +165,26 @@ impl crate::game::ServerGame<'_> {
+--- a/crates/sunrise-gameplay/src/game/items/item_actions_server.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/items/item_actions_server.rs	2027-01-02 12:47:24.601353003 +0800
+@@ -165,6 +165,26 @@
              }
              return Ok(None);
          }
@@ -195,20 +183,9 @@ index b2ab96abaf..87c6c9ed01 100644
          // A carrot or warped fungus on a stick boosts the ridden pig or strider.
          // A guest's use packets name one hand and touch no entity: the client
          // sends one per hand and part of its click, and Interact for entities.
-diff --git a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
-index 76cf897ae5..5775b66b22 100644
---- a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
-+++ b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs
-@@ -642,6 +642,8 @@ impl crate::game::ServerGame<'_> {
-         {
-             return Ok(false);
-         }
-+        // Owned so the hand's item can be named after the hub borrow is released.
-+        let held_id = held.item.clone();
-         let (spectator, spawn_egg) = (g.spectator(), held.item.ends_with("_spawn_egg"));
-         if let Some((yaw, pitch)) = rotation {
-             self.server
-@@ -658,6 +660,8 @@ impl crate::game::ServerGame<'_> {
+--- a/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/network/lan_actions/interaction_server.rs	2027-01-02 12:53:14.876765643 +0800
+@@ -658,6 +658,8 @@
          if spectator {
              return Ok(false);
          }
@@ -217,22 +194,15 @@ index 76cf897ae5..5775b66b22 100644
          // SpawnEggItem.use calls ServerLevel.mayInteract at its own fluid ray's position.
          if spawn_egg {
              let hit = self
-diff --git a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
-index 2b9a941adc..140351ebbc 100644
---- a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
-+++ b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs
-@@ -95,8 +95,18 @@ pub struct GuestCrafting {
-     /// `BrewingStandMenu`); its slots live in the block entity and the hub's
-     /// container menu keeps the client in sync.
+--- a/crates/sunrise-gameplay/src/game/network/lan_crafting.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/network/lan_crafting.rs	2027-01-02 12:47:44.849319051 +0800
+@@ -97,6 +97,13 @@
      pub machine: MenuOwner<Option<(i32, Box<Menu>)>>,
-+    /// The table's nine grid slots as they were when the last craft happened.
-+    /// 补全 replays it from the inventory, so it is layout only, never a stack
-+    /// that could be taken twice.
-+    pub last_grid: Option<Vec<Option<ItemStack>>>,
  }
  
 +/// The crafting table screen's own buttons: 整理 reorders the player's part of
-+/// the menu, 补全 puts the last craft's grid back from the inventory.
++/// the menu, 补全 tops the grid up from the inventory, averaged over the slots
++/// that already hold that item.
 +pub(in crate::game) const CRAFT_SORT_BUTTON: i32 = 100;
 +/// See [`CRAFT_SORT_BUTTON`].
 +pub(in crate::game) const CRAFT_REFILL_BUTTON: i32 = 101;
@@ -240,7 +210,7 @@ index 2b9a941adc..140351ebbc 100644
  /// ServerboundContainerClickPacket's input.
  pub(in crate::game) fn input(id: i32) -> Input {
      match id {
-@@ -1830,7 +1840,11 @@ impl crate::game::ServerGame<'_> {
+@@ -1830,7 +1837,11 @@
  
      /// The guest opened a crafting table (`CraftingTableBlock.getMenuProvider`).
      pub fn lan_open_crafting(&mut self, conn: u32, pos: [i32; 3]) {
@@ -253,58 +223,14 @@ index 2b9a941adc..140351ebbc 100644
              return;
          }
          self.guest_replace_menu(conn, false, |game| {
-@@ -1870,6 +1884,10 @@ impl crate::game::ServerGame<'_> {
-             return false;
-         };
-         let owner = play.crafting.table.stamp();
-+        // The grid the craft is about to consume, kept only for 补全's replay.
-+        let mut remembered: Option<Vec<Option<ItemStack>>> = None;
-+        // Whether this click used the grid up, so 补全 can put it back at once.
-+        let mut emptied = false;
-         // A full snapshot on the current state would undo clicks the client has since predicted.
-         let mut full = true;
-         // A table that is no longer valid takes no clicks (handleContainerClick).
-@@ -1882,6 +1900,13 @@ impl crate::game::ServerGame<'_> {
-             && self.lan_table_valid(&host.hub.guests[gi], pos)
-         {
-             let click = super::lan_pickup::click_of(p);
-+            if p.slot == 0 {
-+                let grid: Vec<Option<ItemStack>> =
-+                    (1..10).map(|s| menu.slot(s).cloned()).collect();
-+                if grid.iter().any(|s| s.is_some()) {
-+                    remembered = Some(grid);
-+                }
-+            }
-             let Some(mut changed) =
-                 self.guest_menu_op_decided(gi, &mut menu, Some(click), None, |menu, env| {
-                     let before: Vec<_> = (0..menu.slot_count())
-@@ -1921,6 +1946,7 @@ impl crate::game::ServerGame<'_> {
-             }
-             let env = self.menu_env();
-             menu.set_slot(&env, 0, result);
-+            emptied = (1..10).all(|s| menu.slot(s).is_none());
-             let Some(host) = self.server.lan.as_mut() else {
-                 return true;
-             };
-@@ -1955,12 +1981,36 @@ impl crate::game::ServerGame<'_> {
+@@ -1955,12 +1966,25 @@
          if full {
              self.lan_send_table_content(conn);
          }
-+        if let Some(grid) = remembered
-+            && let Some(play) = self
-+                .server
-+                .lan
-+                .as_mut()
-+                .and_then(|host| host.menus.get_mut(&conn))
-+        {
-+            play.crafting.last_grid = Some(grid);
-+        }
-+        // 补全: the craft used the grid up, put the same layout back from the
-+        // inventory. The buttons live off the grid and the result slot, so vanilla's
-+        // double-click craft-all chain is untouched.
-+        if emptied {
-+            self.crafting_refill(conn);
-+        }
++        // 合成只消耗格子里的东西，绝不自动从背包把格子补回来：补料是玩家自己按
++        // 补全（或把平台的「补全」开关打开）时的事。以前这里在格子空了就立刻回放
++        // 一份，关掉界面时回放的这些又被退进背包，等于产物白拿——玩家看到的「合成
++        // 之后配方里的东西没少」就是这个。
          true
      }
  
@@ -323,7 +249,7 @@ index 2b9a941adc..140351ebbc 100644
          let name = &self
              .res
              .facts()
-@@ -2576,6 +2626,143 @@ use sunrise_gameplay_common::game::native_hooks::item_smelted::GameHooks as _;
+@@ -2576,6 +2600,163 @@
  
  use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
  
@@ -351,9 +277,14 @@ index 2b9a941adc..140351ebbc 100644
 +        }
 +    }
 +
-+    /// 补全: put the last craft's grid back from the player's own inventory. Each
-+    /// stack is removed from its inventory slot in the same edit that adds it to
-+    /// the grid, so no item is ever in two places and nothing is duplicated.
++    /// 补全: top the grid up from the player's own inventory, each item averaged
++    /// over the grid slots that already hold it — the bag's count of that item plus
++    /// what the grid already has, divided by how many slots use it, the remainder
++    /// going to the first slots. Only slots that already hold something are topped
++    /// up: an empty cell is the player's own choice of layout.
++    ///
++    /// Every stack leaves its inventory slot in the same edit that puts it in the
++    /// grid, so nothing exists in two places and no count can be invented.
 +    pub(in crate::game) fn crafting_refill(&mut self, conn: u32) -> bool {
 +        let Some(window) = self
 +            .server
@@ -364,63 +295,78 @@ index 2b9a941adc..140351ebbc 100644
 +        else {
 +            return false;
 +        };
-+        let Some(layout) = self
-+            .server
-+            .lan
-+            .as_ref()
-+            .and_then(|host| host.menus.get(&conn))
-+            .and_then(|play| play.crafting.last_grid.clone())
-+        else {
-+            return false;
-+        };
 +        let Some((window, state, mut menu, pos)) = self.crafting_table_take(conn, window) else {
 +            return false;
 +        };
 +        let env = self.menu_env();
-+        for (i, want) in layout.iter().take(9).enumerate() {
-+            let Some(want) = want else {
++        // Grid slots per item: `(item, damage, slots that hold it)`.
++        let mut groups: Vec<(String, u32, Vec<usize>)> = Vec::new();
++        for slot in 1..10 {
++            let Some(stack) = menu.slot(slot).cloned() else {
 +                continue;
 +            };
-+            let slot = 1 + i;
-+            let current = menu.slot(slot).cloned();
-+            if let Some(current) = &current
-+                && current.item != want.item
++            if stack.count == 0 {
++                continue;
++            }
++            let (item, damage) = (stack.item.to_string(), stack.damage);
++            match groups
++                .iter_mut()
++                .find(|(kind, wear, _)| *kind == item && *wear == damage)
 +            {
-+                // Never overwrite a grid slot the player filled differently.
-+                continue;
++                Some((_, _, slots)) => slots.push(slot),
++                None => groups.push((item, damage, vec![slot])),
 +            }
-+            let have = current.as_ref().map_or(0, |stack| stack.count);
-+            let mut need = want.count.saturating_sub(have);
-+            if need == 0 {
-+                continue;
-+            }
-+            let mut into = current.unwrap_or_else(|| {
-+                let mut stack = want.clone();
-+                stack.count = 0;
-+                stack
-+            });
-+            for source in 10..menu.slot_count() {
-+                if need == 0 {
-+                    break;
-+                }
-+                let Some(from) = menu.slot(source).cloned() else {
++        }
++        for (item, damage, slots) in groups {
++            let total_in_grid: u32 = slots
++                .iter()
++                .filter_map(|slot| menu.slot(*slot).cloned())
++                .filter(|stack| *stack.item == *item && stack.damage == damage)
++                .map(|stack| stack.count)
++                .sum();
++            let total_in_bag: u32 = (10..menu.slot_count())
++                .filter_map(|slot| menu.slot(slot).cloned())
++                .filter(|stack| *stack.item == *item && stack.damage == damage)
++                .map(|stack| stack.count)
++                .sum();
++            let total = total_in_grid + total_in_bag;
++            let count = slots.len() as u32;
++            let each = total / count;
++            let extra = total % count;
++            for (i, slot) in slots.iter().enumerate() {
++                // A stack never grows past a full stack, whatever the average says.
++                let want = (each + u32::from((i as u32) < extra)).min(64);
++                let Some(have) = menu.slot(*slot).cloned() else {
 +                    continue;
 +                };
-+                if from.item != want.item || from.damage != want.damage {
++                if have.count >= want {
 +                    continue;
 +                }
-+                let take = from.count.min(need);
-+                if take == 0 {
-+                    continue;
++                let mut need = want - have.count;
++                let mut into = have;
++                for source in 10..menu.slot_count() {
++                    if need == 0 {
++                        break;
++                    }
++                    let Some(from) = menu.slot(source).cloned() else {
++                        continue;
++                    };
++                    if *from.item != *item || from.damage != damage {
++                        continue;
++                    }
++                    let take = from.count.min(need);
++                    if take == 0 {
++                        continue;
++                    }
++                    need -= take;
++                    into.count += take;
++                    let mut rest = from;
++                    rest.count -= take;
++                    menu.set_slot(&env, source, (rest.count > 0).then_some(rest));
 +                }
-+                need -= take;
-+                into.count += take;
-+                let mut rest = from;
-+                rest.count -= take;
-+                menu.set_slot(&env, source, (rest.count > 0).then_some(rest));
-+            }
-+            if into.count > have {
-+                menu.set_slot(&env, slot, Some(into));
++                if into.count > menu.slot(*slot).map_or(0, |stack| stack.count) {
++                    menu.set_slot(&env, *slot, Some(into));
++                }
 +            }
 +        }
 +        self.crafting_table_restore(conn, (window, state, menu, pos));
@@ -467,10 +413,8 @@ index 2b9a941adc..140351ebbc 100644
  #[cfg(test)]
  #[path = "lan_crafting/furnace_take_tests_server.rs"]
  mod furnace_take_tests_server;
-diff --git a/crates/sunrise-gameplay/src/game/network/lan_stations.rs b/crates/sunrise-gameplay/src/game/network/lan_stations.rs
-index 1cacc56644..6317517c5b 100644
---- a/crates/sunrise-gameplay/src/game/network/lan_stations.rs
-+++ b/crates/sunrise-gameplay/src/game/network/lan_stations.rs
+--- a/crates/sunrise-gameplay/src/game/network/lan_stations.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/network/lan_stations.rs	2027-01-02 12:47:24.603353000 +0800
 @@ -5,6 +5,7 @@
  //! data slot sync after each (`broadcastChanges`), and the inputs back into
  //! the inventory when the menu closes (`AbstractContainerMenu.clearContainer`).
@@ -479,7 +423,7 @@ index 1cacc56644..6317517c5b 100644
  use mod_api::item::menu::AnvilCraftInputs;
  use sunrise_core::random::RandomSource;
  use sunrise_gameplay_common::game::{
-@@ -870,6 +871,14 @@ impl ServerGame<'_> {
+@@ -870,6 +871,14 @@
              }
              return;
          }
@@ -494,7 +438,7 @@ index 1cacc56644..6317517c5b 100644
          // LecternMenu's page buttons and Take Book.
          if self.lan_lectern_op(conn, window, |menu, env| {
              menu.button(env, id);
-@@ -915,6 +924,76 @@ impl ServerGame<'_> {
+@@ -915,6 +924,76 @@
          }
      }
  
@@ -571,11 +515,9 @@ index 1cacc56644..6317517c5b 100644
      /// The whole station menu and its changed data slots for the client
      /// (`sendAllDataToRemote` / `broadcastChanges`).
      pub(in crate::game) fn lan_send_station(&mut self, conn: u32) {
-diff --git a/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs b/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs
-index a225eac351..6b22f2320f 100644
---- a/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs
-+++ b/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs
-@@ -37,6 +37,15 @@ impl ServerGame<'_> {
+--- a/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/network/lan_stations_server.rs	2027-01-02 12:47:24.603353000 +0800
+@@ -37,6 +37,15 @@
      /// A station menu's `stillValid`: its block is still that station and the
      /// guest is within `isWithinBlockInteractionRange(pos, 4)`.
      pub fn lan_station_valid(&self, g: &sunrise_sim::lan::guest::Guest, gs: &GuestStation) -> bool {
@@ -591,11 +533,9 @@ index a225eac351..6b22f2320f 100644
          let [x, y, z] = gs.pos;
          let name = &self
              .common
-diff --git a/crates/sunrise-gameplay/src/game/world/storage_server.rs b/crates/sunrise-gameplay/src/game/world/storage_server.rs
-index ae9fea4850..e800339749 100644
---- a/crates/sunrise-gameplay/src/game/world/storage_server.rs
-+++ b/crates/sunrise-gameplay/src/game/world/storage_server.rs
-@@ -187,7 +187,20 @@ impl ServerGame<'_> {
+--- a/crates/sunrise-gameplay/src/game/world/storage_server.rs	2026-12-31 03:54:01.000000000 +0800
++++ b/crates/sunrise-gameplay/src/game/world/storage_server.rs	2027-01-02 12:47:24.603353000 +0800
+@@ -187,7 +187,20 @@
          if !self.common.is_logical_server() || self.common.craft_size != 3 {
              return;
          }
