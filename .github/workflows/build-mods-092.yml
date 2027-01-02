@@ -258,6 +258,8 @@ jobs:
           # The release this source tree is: the store's builds.json lists it, so the store serves
           # libraries for this APK and its Compile works.
           SUNRISE_ANDROID_BUILD_COMMIT: 3cf55a429c71ea39875625da14b68be9862d769e
+          # game build 与官方 0.9.4 原包一致；不设这一行 build_apk.py 会拿上面的提交号顶替
+          SUNRISE_GAME_BUILD_ID: e8f7d1528fd3384287110e52b62f770e0bae0df6
         run: |
           set -e
           python3 packaging/android/build_apk.py --abi arm64-v8a --profile fast
